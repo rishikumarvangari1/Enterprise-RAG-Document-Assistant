@@ -1,0 +1,28 @@
+spring:
+  application:
+    name: enterprise-rag-embedding
+
+  datasource:
+    url: jdbc:postgresql://localhost:5432/enterprise_rag
+    username: rag_admin
+    password: ${DB_PASSWORD:rag_password123}
+    driver-class-name: org.postgresql.Driver
+
+  ai:
+    model:
+      embedding: ollama
+
+    ollama:
+      base-url: http://localhost:11434
+      embedding:
+        model: nomic-embed-text
+
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        dimensions: 768
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+
+server:
+  port: 8082
