@@ -1,3 +1,4 @@
+
 package com.enterprise.embeddingvectordatabase.service;
 
 import org.springframework.ai.document.Document;
@@ -17,12 +18,22 @@ public class VectorStoreService {
         this.vectorStore = vectorStore;
     }
 
-    // Store text and its metadata in PostgreSQL pgvector
+    // Store individual text and metadata
     public void storeText(String text, Map<String, Object> metadata) {
 
         Document document = new Document(text, metadata);
 
         vectorStore.add(List.of(document));
+    }
+
+    // Store processed PDF/TXT document chunks in PostgreSQL pgvector
+    public void storeDocuments(List<Document> documents) {
+
+        if (documents == null || documents.isEmpty()) {
+            throw new IllegalArgumentException("No documents to store");
+        }
+
+        vectorStore.add(documents);
     }
 
     // Search for similar documents
