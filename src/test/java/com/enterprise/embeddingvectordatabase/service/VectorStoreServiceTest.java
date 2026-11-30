@@ -1,4 +1,3 @@
-
 package com.enterprise.embeddingvectordatabase.service;
 
 import org.junit.jupiter.api.Test;
@@ -16,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
@@ -215,6 +215,70 @@ class VectorStoreServiceTest {
     }
 
     @Test
+    void shouldSearchDocumentsUsingMetadataFilter() {
+        String query = "Spring AI document search";
+        String filter = "source == 'document.pdf'";
+
+        Document expectedDocument = new Document(
+                "Spring AI metadata filtering",
+                Map.of("source", "document.pdf")
+        );
+
+        when(vectorStore.similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>any()
+        )).thenReturn(List.of(expectedDocument));
+
+        List<Document> results =
+                vectorStoreService.searchSimilarText(query, 5, filter);
+
+        assertEquals(1, results.size());
+        assertEquals(expectedDocument.getText(), results.get(0).getText());
+
+        verify(vectorStore).similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>argThat(
+                        request -> request.getQuery().equals(query)
+                                && request.getTopK() == 5
+                                && request.getFilterExpression() != null
+                )
+        );
+    }
+
+    @Test
+    void shouldTrimMetadataFilterExpression() {
+        String filter = "  source == 'document.pdf'  ";
+
+        when(vectorStore.similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>any()
+        )).thenReturn(List.of());
+
+        vectorStoreService.searchSimilarText(
+                "document search", 5, filter
+        );
+
+        verify(vectorStore).similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>argThat(
+                        request -> request.getFilterExpression() != null
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectNullMetadataFilterExpression() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "document search", 5, null
+                ));
+    }
+
+    @Test
+    void shouldRejectBlankMetadataFilterExpression() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "document search", 5, "   "
+                ));
+    }
+
+    @Test
     void shouldRejectInvalidSearchQuery() {
         assertThrows(IllegalArgumentException.class,
                 () -> vectorStoreService.searchSimilarText(null, 5));
@@ -230,5 +294,31 @@ class VectorStoreServiceTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> vectorStoreService.searchSimilarText("semantic search", -1));
+    }
+
+    @Test
+    void shouldRejectInvalidTopKForMetadataSearch() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "semantic search", 0, "source == 'test'"
+                ));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "semantic search", -1, "source == 'test'"
+                ));
+    }
+
+    @Test
+    void shouldRejectInvalidQueryForMetadataSearch() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        null, 5, "source == 'test'"
+                ));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "   ", 5, "source == 'test'"
+                ));
     }
 }

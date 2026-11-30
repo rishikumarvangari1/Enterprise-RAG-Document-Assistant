@@ -1,4 +1,3 @@
-
 package com.enterprise.embeddingvectordatabase.service;
 
 import org.springframework.ai.document.Document;
@@ -74,6 +73,50 @@ public class VectorStoreService {
      */
     public List<Document> searchSimilarText(String query, int topK) {
 
+        validateSearchParameters(query, topK);
+
+        SearchRequest searchRequest = SearchRequest.builder()
+                .query(query)
+                .topK(topK)
+                .build();
+
+        return vectorStore.similaritySearch(searchRequest);
+    }
+
+    /**
+     * Searches for similar documents using vector similarity
+     * and a metadata filter expression.
+     *
+     * Example filter:
+     * source == 'document.pdf'
+     */
+    public List<Document> searchSimilarText(
+            String query,
+            int topK,
+            String filterExpression) {
+
+        validateSearchParameters(query, topK);
+
+        if (filterExpression == null || filterExpression.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Metadata filter expression cannot be null or empty"
+            );
+        }
+
+        SearchRequest searchRequest = SearchRequest.builder()
+                .query(query)
+                .topK(topK)
+                .filterExpression(filterExpression.trim())
+                .build();
+
+        return vectorStore.similaritySearch(searchRequest);
+    }
+
+    /**
+     * Validates common search parameters.
+     */
+    private void validateSearchParameters(String query, int topK) {
+
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException(
                     "Search query cannot be null or empty"
@@ -85,13 +128,6 @@ public class VectorStoreService {
                     "Top K must be greater than zero"
             );
         }
-
-        SearchRequest searchRequest = SearchRequest.builder()
-                .query(query)
-                .topK(topK)
-                .build();
-
-        return vectorStore.similaritySearch(searchRequest);
     }
 
     /**
