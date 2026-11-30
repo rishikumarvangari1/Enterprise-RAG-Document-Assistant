@@ -3,12 +3,17 @@ package com.enterprise.embeddingvectordatabase.service;
 
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
 public class EmbeddingService {
+
+    private static final Logger logger =
+            LoggerFactory.getLogger(EmbeddingService.class);
 
     private final EmbeddingModel embeddingModel;
 
@@ -28,9 +33,26 @@ public class EmbeddingService {
             );
         }
 
-        float[] embedding = embeddingModel.embed(text);
+        logger.debug("Starting embedding generation for single text");
+
+        float[] embedding;
+
+        try {
+            embedding = embeddingModel.embed(text);
+        } catch (RuntimeException exception) {
+            logger.error("Failed to generate embedding for single text",
+                    exception);
+
+            throw new IllegalStateException(
+                    "Embedding generation failed",
+                    exception
+            );
+        }
 
         validateEmbedding(embedding);
+
+        logger.debug("Successfully generated embedding with {} dimensions",
+                embedding.length);
 
         return embedding;
     }
@@ -52,7 +74,22 @@ public class EmbeddingService {
             }
         }
 
-        List<float[]> embeddings = embeddingModel.embed(texts);
+        logger.debug("Starting batch embedding generation for {} texts",
+                texts.size());
+
+        List<float[]> embeddings;
+
+        try {
+            embeddings = embeddingModel.embed(texts);
+        } catch (RuntimeException exception) {
+            logger.error("Failed to generate embeddings for batch of {} texts",
+                    texts.size(), exception);
+
+            throw new IllegalStateException(
+                    "Batch embedding generation failed",
+                    exception
+            );
+        }
 
         if (embeddings == null || embeddings.size() != texts.size()) {
             throw new IllegalStateException(
@@ -63,6 +100,9 @@ public class EmbeddingService {
         for (float[] embedding : embeddings) {
             validateEmbedding(embedding);
         }
+
+        logger.debug("Successfully generated {} embeddings",
+                embeddings.size());
 
         return embeddings;
     }

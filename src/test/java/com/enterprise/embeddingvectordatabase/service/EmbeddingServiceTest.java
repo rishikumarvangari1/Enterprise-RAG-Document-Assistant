@@ -358,4 +358,54 @@ class EmbeddingServiceTest {
                 () -> embeddingService.generateEmbeddings(texts)
         );
     }
+
+    // 21. Handle single embedding model exception
+    @Test
+    void shouldHandleEmbeddingModelException() {
+
+        when(embeddingModel.embed("Hello"))
+                .thenThrow(new RuntimeException("Model unavailable"));
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding("Hello")
+        );
+
+        assertEquals(
+                "Embedding generation failed",
+                exception.getMessage()
+        );
+
+        assertNotNull(exception.getCause());
+        assertEquals(
+                "Model unavailable",
+                exception.getCause().getMessage()
+        );
+    }
+
+    // 22. Handle batch embedding model exception
+    @Test
+    void shouldHandleBatchEmbeddingModelException() {
+
+        List<String> texts = List.of("Hello", "Java");
+
+        when(embeddingModel.embed(texts))
+                .thenThrow(new RuntimeException("Batch model unavailable"));
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbeddings(texts)
+        );
+
+        assertEquals(
+                "Batch embedding generation failed",
+                exception.getMessage()
+        );
+
+        assertNotNull(exception.getCause());
+        assertEquals(
+                "Batch model unavailable",
+                exception.getCause().getMessage()
+        );
+    }
 }
