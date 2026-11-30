@@ -69,33 +69,61 @@ public class VectorStoreService {
     }
 
     /**
-     * Searches for similar documents using vector similarity.
+     * Searches for similar documents without additional restrictions.
      */
     public List<Document> searchSimilarText(String query, int topK) {
+        return searchSimilarText(query, topK, 0.0);
+    }
+
+    /**
+     * Searches for similar documents using a similarity threshold.
+     *
+     * Similarity threshold must be between 0.0 and 1.0.
+     */
+    public List<Document> searchSimilarText(
+            String query,
+            int topK,
+            double similarityThreshold) {
 
         validateSearchParameters(query, topK);
+        validateSimilarityThreshold(similarityThreshold);
 
         SearchRequest searchRequest = SearchRequest.builder()
                 .query(query)
                 .topK(topK)
+                .similarityThreshold(similarityThreshold)
                 .build();
 
         return vectorStore.similaritySearch(searchRequest);
     }
 
     /**
-     * Searches for similar documents using vector similarity
-     * and a metadata filter expression.
-     *
-     * Example filter:
-     * source == 'document.pdf'
+     * Searches for similar documents using a metadata filter.
      */
     public List<Document> searchSimilarText(
             String query,
             int topK,
             String filterExpression) {
 
+        return searchSimilarText(
+                query,
+                topK,
+                filterExpression,
+                0.0
+        );
+    }
+
+    /**
+     * Searches using both metadata filtering and similarity threshold.
+     */
+    public List<Document> searchSimilarText(
+            String query,
+            int topK,
+            String filterExpression,
+            double similarityThreshold) {
+
         validateSearchParameters(query, topK);
+        validateSimilarityThreshold(similarityThreshold);
 
         if (filterExpression == null || filterExpression.isBlank()) {
             throw new IllegalArgumentException(
@@ -107,6 +135,7 @@ public class VectorStoreService {
                 .query(query)
                 .topK(topK)
                 .filterExpression(filterExpression.trim())
+                .similarityThreshold(similarityThreshold)
                 .build();
 
         return vectorStore.similaritySearch(searchRequest);
@@ -126,6 +155,21 @@ public class VectorStoreService {
         if (topK <= 0) {
             throw new IllegalArgumentException(
                     "Top K must be greater than zero"
+            );
+        }
+    }
+
+    /**
+     * Validates similarity threshold.
+     */
+    private void validateSimilarityThreshold(double similarityThreshold) {
+
+        if (!Double.isFinite(similarityThreshold)
+                || similarityThreshold < 0.0
+                || similarityThreshold > 1.0) {
+
+            throw new IllegalArgumentException(
+                    "Similarity threshold must be between 0.0 and 1.0"
             );
         }
     }

@@ -15,7 +15,6 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
@@ -275,6 +274,122 @@ class VectorStoreServiceTest {
         assertThrows(IllegalArgumentException.class,
                 () -> vectorStoreService.searchSimilarText(
                         "document search", 5, "   "
+                ));
+    }
+
+    @Test
+    void shouldApplySimilarityThreshold() {
+        String query = "Spring AI semantic search";
+        double threshold = 0.75;
+
+        when(vectorStore.similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>any()
+        )).thenReturn(List.of());
+
+        vectorStoreService.searchSimilarText(query, 5, threshold);
+
+        verify(vectorStore).similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>argThat(
+                        request -> request.getQuery().equals(query)
+                                && request.getTopK() == 5
+                                && Double.compare(
+                                        request.getSimilarityThreshold(),
+                                        threshold
+                                ) == 0
+                )
+        );
+    }
+
+    @Test
+    void shouldApplySimilarityThresholdWithMetadataFilter() {
+        String filter = "source == 'document.pdf'";
+        double threshold = 0.80;
+
+        when(vectorStore.similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>any()
+        )).thenReturn(List.of());
+
+        vectorStoreService.searchSimilarText(
+                "document search",
+                5,
+                filter,
+                threshold
+        );
+
+        verify(vectorStore).similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>argThat(
+                        request -> request.getFilterExpression() != null
+                                && Double.compare(
+                                        request.getSimilarityThreshold(),
+                                        threshold
+                                ) == 0
+                )
+        );
+    }
+
+    @Test
+    void shouldAcceptMinimumSimilarityThreshold() {
+        when(vectorStore.similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>any()
+        )).thenReturn(List.of());
+
+        vectorStoreService.searchSimilarText(
+                "document search", 5, 0.0
+        );
+
+        verify(vectorStore).similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>argThat(
+                        request -> request.getSimilarityThreshold() == 0.0
+                )
+        );
+    }
+
+    @Test
+    void shouldAcceptMaximumSimilarityThreshold() {
+        when(vectorStore.similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>any()
+        )).thenReturn(List.of());
+
+        vectorStoreService.searchSimilarText(
+                "document search", 5, 1.0
+        );
+
+        verify(vectorStore).similaritySearch(
+                org.mockito.ArgumentMatchers.<SearchRequest>argThat(
+                        request -> request.getSimilarityThreshold() == 1.0
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectNegativeSimilarityThreshold() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "document search", 5, -0.1
+                ));
+    }
+
+    @Test
+    void shouldRejectSimilarityThresholdAboveOne() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "document search", 5, 1.1
+                ));
+    }
+
+    @Test
+    void shouldRejectNaNSimilarityThreshold() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "document search", 5, Double.NaN
+                ));
+    }
+
+    @Test
+    void shouldRejectInfiniteSimilarityThreshold() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(
+                        "document search", 5, Double.POSITIVE_INFINITY
                 ));
     }
 
