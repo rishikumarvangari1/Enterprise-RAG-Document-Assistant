@@ -19,9 +19,6 @@ public class VectorStoreService {
         this.vectorStore = vectorStore;
     }
 
-    /**
-     * Stores individual text with validated metadata.
-     */
     public void storeText(String text, Map<String, Object> metadata) {
 
         if (text == null || text.isBlank()) {
@@ -38,9 +35,6 @@ public class VectorStoreService {
         vectorStore.add(List.of(document));
     }
 
-    /**
-     * Stores processed document chunks after validating their metadata.
-     */
     public void storeDocuments(List<Document> documents) {
 
         if (documents == null || documents.isEmpty()) {
@@ -69,17 +63,90 @@ public class VectorStoreService {
     }
 
     /**
-     * Searches for similar documents without additional restrictions.
+     * Updates an existing document using its ID.
      */
+    public void updateDocument(
+            String id,
+            String text,
+            Map<String, Object> metadata) {
+
+        String validatedId = validateDocumentId(id);
+
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Text cannot be null or empty"
+            );
+        }
+
+        Map<String, Object> validatedMetadata =
+                validateAndCopyMetadata(metadata);
+
+        Document updatedDocument = new Document(
+                validatedId,
+                text,
+                validatedMetadata
+        );
+
+        vectorStore.add(List.of(updatedDocument));
+    }
+
+    /**
+     * Deletes one document using its ID.
+     */
+    public void deleteDocument(String id) {
+
+        String validatedId = validateDocumentId(id);
+
+        vectorStore.delete(List.of(validatedId));
+    }
+
+    /**
+     * Deletes multiple documents using their IDs.
+     */
+    public void deleteDocuments(List<String> ids) {
+
+        if (ids == null || ids.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Document IDs cannot be null or empty"
+            );
+        }
+
+        List<String> validatedIds = new ArrayList<>(ids.size());
+
+        for (String id : ids) {
+
+            String validatedId = validateDocumentId(id);
+
+            if (validatedIds.contains(validatedId)) {
+                throw new IllegalArgumentException(
+                        "Duplicate document ID: " + validatedId
+                );
+            }
+
+            validatedIds.add(validatedId);
+        }
+
+        vectorStore.delete(validatedIds);
+    }
+
+    /**
+     * Validates a document ID and returns its trimmed value.
+     */
+    private String validateDocumentId(String id) {
+
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Document ID cannot be null or empty"
+            );
+        }
+
+        return id.trim();
+    }
+
     public List<Document> searchSimilarText(String query, int topK) {
         return searchSimilarText(query, topK, 0.0);
     }
 
-    /**
-     * Searches for similar documents using a similarity threshold.
-     *
-     * Similarity threshold must be between 0.0 and 1.0.
-     */
     public List<Document> searchSimilarText(
             String query,
             int topK,
@@ -97,9 +164,6 @@ public class VectorStoreService {
         return vectorStore.similaritySearch(searchRequest);
     }
 
-    /**
-     * Searches for similar documents using a metadata filter.
-     */
     public List<Document> searchSimilarText(
             String query,
             int topK,
@@ -113,9 +177,6 @@ public class VectorStoreService {
         );
     }
 
-    /**
-     * Searches using both metadata filtering and similarity threshold.
-     */
     public List<Document> searchSimilarText(
             String query,
             int topK,
@@ -141,9 +202,6 @@ public class VectorStoreService {
         return vectorStore.similaritySearch(searchRequest);
     }
 
-    /**
-     * Validates common search parameters.
-     */
     private void validateSearchParameters(String query, int topK) {
 
         if (query == null || query.isBlank()) {
@@ -159,9 +217,6 @@ public class VectorStoreService {
         }
     }
 
-    /**
-     * Validates similarity threshold.
-     */
     private void validateSimilarityThreshold(double similarityThreshold) {
 
         if (!Double.isFinite(similarityThreshold)
@@ -174,12 +229,6 @@ public class VectorStoreService {
         }
     }
 
-    /**
-     * Validates metadata and creates a defensive copy.
-     *
-     * Supported values:
-     * String, Boolean, and Number.
-     */
     private Map<String, Object> validateAndCopyMetadata(
             Map<String, Object> metadata) {
 

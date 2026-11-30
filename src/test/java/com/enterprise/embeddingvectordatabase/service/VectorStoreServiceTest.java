@@ -187,6 +187,150 @@ class VectorStoreServiceTest {
     }
 
     @Test
+    void shouldUpdateDocumentSuccessfully() {
+        String id = "document-101";
+        String text = "Updated Spring AI document";
+        Map<String, Object> metadata = Map.of("source", "updated.pdf");
+
+        vectorStoreService.updateDocument(id, text, metadata);
+
+        verify(vectorStore).add(argThat(documents ->
+                documents.size() == 1
+                        && documents.get(0).getId().equals(id)
+                        && documents.get(0).getText().equals(text)
+                        && documents.get(0).getMetadata().equals(metadata)
+        ));
+    }
+
+    @Test
+    void shouldTrimDocumentIdWhenUpdating() {
+        vectorStoreService.updateDocument(
+                " document-101 ",
+                "Updated document",
+                Map.of("source", "test")
+        );
+
+        verify(vectorStore).add(argThat(documents ->
+                documents.get(0).getId().equals("document-101")
+        ));
+    }
+
+    @Test
+    void shouldRejectInvalidDocumentIdWhenUpdating() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.updateDocument(
+                        null, "Updated document", Map.of()
+                ));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.updateDocument(
+                        "   ", "Updated document", Map.of()
+                ));
+    }
+
+    @Test
+    void shouldRejectInvalidTextWhenUpdating() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.updateDocument(
+                        "document-101", null, Map.of()
+                ));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.updateDocument(
+                        "document-101", "   ", Map.of()
+                ));
+    }
+
+    @Test
+    void shouldRejectInvalidMetadataWhenUpdating() {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("source", null);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.updateDocument(
+                        "document-101", "Updated document", metadata
+                ));
+    }
+
+    @Test
+    void shouldDeleteDocumentSuccessfully() {
+        vectorStoreService.deleteDocument("document-101");
+
+        verify(vectorStore).delete(List.of("document-101"));
+    }
+
+    @Test
+    void shouldTrimDocumentIdWhenDeleting() {
+        vectorStoreService.deleteDocument(" document-101 ");
+
+        verify(vectorStore).delete(List.of("document-101"));
+    }
+
+    @Test
+    void shouldRejectInvalidDocumentIdWhenDeleting() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.deleteDocument(null));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.deleteDocument("   "));
+    }
+
+    @Test
+    void shouldDeleteMultipleDocumentsSuccessfully() {
+        List<String> ids = List.of("document-101", "document-102");
+
+        vectorStoreService.deleteDocuments(ids);
+
+        verify(vectorStore).delete(ids);
+    }
+
+    @Test
+    void shouldTrimIdsWhenDeletingMultipleDocuments() {
+        vectorStoreService.deleteDocuments(
+                List.of(" document-101 ", " document-102 ")
+        );
+
+        verify(vectorStore).delete(
+                List.of("document-101", "document-102")
+        );
+    }
+
+    @Test
+    void shouldRejectNullOrEmptyDocumentIdList() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.deleteDocuments(null));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.deleteDocuments(List.of()));
+    }
+
+    @Test
+    void shouldRejectNullDocumentIdInsideList() {
+        List<String> ids = new ArrayList<>();
+        ids.add("document-101");
+        ids.add(null);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.deleteDocuments(ids));
+    }
+
+    @Test
+    void shouldRejectBlankDocumentIdInsideList() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.deleteDocuments(
+                        List.of("document-101", "   ")
+                ));
+    }
+
+    @Test
+    void shouldRejectDuplicateDocumentIds() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.deleteDocuments(
+                        List.of("document-101", " document-101 ")
+                ));
+    }
+
+    @Test
     void shouldReturnSimilarDocuments() {
         String query = "semantic document search";
 

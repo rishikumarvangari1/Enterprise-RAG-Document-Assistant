@@ -16,9 +16,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,7 +36,7 @@ class PgVectorStoreIntegrationTest {
                     .withPassword("test_password");
 
     @Test
-    void shouldStoreAndRetrieveDocumentsUsingSpringAiPgVectorStore() {
+    void shouldStoreUpdateDeleteAndRetrieveDocumentsUsingPgVectorStore() {
 
         // 1. Connect to the real PostgreSQL Testcontainer
         DriverManagerDataSource dataSource =
@@ -69,14 +69,13 @@ class PgVectorStoreIntegrationTest {
                 .initializeSchema(true)
                 .build();
 
-        // Initialize the schema for direct construction
         vectorStore.afterPropertiesSet();
 
         // 4. Use the actual application service
         VectorStoreService service =
                 new VectorStoreService(vectorStore);
 
-        // 5. Store two documents through Spring AI
+        // 5. Store two normal documents
         String javaText = "Java programming language";
         String pythonText = "Python programming language";
 
@@ -90,14 +89,13 @@ class PgVectorStoreIntegrationTest {
                 Map.of("source", "python-test")
         );
 
-        // 6. Search using a semantically matching query
+        // 6. Verify normal document retrieval
         List<Document> results =
                 service.searchSimilarText(
                         "Java programming language",
                         2
                 );
 
-        // 7. Verify the search results
         assertFalse(
                 results.isEmpty(),
                 "Spring AI should retrieve stored documents"
@@ -114,23 +112,125 @@ class PgVectorStoreIntegrationTest {
                 results.get(0).getMetadata().get("source")
         );
 
-        // 8. Verify both documents were actually persisted
-        Integer documentCount = jdbcTemplate.queryForObject(
+        // 7. Verify the initial database record count
+        Integer initialCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM test_vector_store",
                 Integer.class
         );
 
         assertEquals(
                 2,
-                documentCount,
-                "Both documents should exist in PostgreSQL"
+                initialCount,
+                "Both original documents should exist"
+        );
+
+        // 8. Create a document with a known ID
+        String documentId = UUID.randomUUID().toString();
+
+        String originalText = "Original document content";
+        String updatedText = "Updated document content";
+
+        service.storeDocuments(
+                List.of(
+                        new Document(
+                                documentId,
+                                originalText,
+                                Map.of("source", "original")
+                        )
+                )
+        );
+
+        // Verify the document was inserted
+        String storedOriginalText = jdbcTemplate.queryForObject(
+                "SELECT content FROM test_vector_store WHERE id = ?::uuid",
+                String.class,
+                documentId
+        );
+
+        assertEquals(
+                originalText,
+                storedOriginalText,
+                "The original document should be stored"
+        );
+
+        // 9. Update the existing document using the same ID
+        service.updateDocument(
+                documentId,
+                updatedText,
+                Map.of("source", "updated")
+        );
+
+        // Verify the content was replaced
+        String storedUpdatedText = jdbcTemplate.queryForObject(
+                "SELECT content FROM test_vector_store WHERE id = ?::uuid",
+                String.class,
+                documentId
+        );
+
+        assertEquals(
+                updatedText,
+                storedUpdatedText,
+                "The document content should be updated"
+        );
+
+        // Verify the metadata was replaced
+        String updatedSource = jdbcTemplate.queryForObject(
+                "SELECT metadata ->> 'source' FROM test_vector_store WHERE id = ?::uuid",
+                String.class,
+                documentId
+        );
+
+        assertEquals(
+                "updated",
+                updatedSource,
+                "The document metadata should be updated"
+        );
+
+        // Verify updating did not create a duplicate
+        Integer countAfterUpdate = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM test_vector_store",
+                Integer.class
+        );
+
+        assertEquals(
+                3,
+                countAfterUpdate,
+                "Updating a document should not create a duplicate row"
+        );
+
+        // 10. Delete the document using its ID
+        service.deleteDocument(documentId);
+
+        // Verify the document no longer exists
+        Integer remainingDocumentCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM test_vector_store WHERE id = ?::uuid",
+                Integer.class,
+                documentId
+        );
+
+        assertEquals(
+                0,
+                remainingDocumentCount,
+                "The deleted document should no longer exist"
+        );
+
+        // Verify the other two documents remain untouched
+        Integer finalDocumentCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM test_vector_store",
+                Integer.class
+        );
+
+        assertEquals(
+                2,
+                finalDocumentCount,
+                "Deleting one document should preserve the other documents"
         );
     }
 
     /**
      * Deterministic embedding model for automated testing.
      *
-     * It generates repeatable 768-dimensional vectors.
+     * Generates repeatable 768-dimensional vectors.
      * No Ollama connection is required.
      */
     static class DeterministicEmbeddingModel
