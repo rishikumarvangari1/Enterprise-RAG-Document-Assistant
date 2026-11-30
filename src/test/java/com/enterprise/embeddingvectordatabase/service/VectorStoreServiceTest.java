@@ -10,11 +10,13 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.mockito.ArgumentMatchers.anyList;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -30,24 +32,163 @@ class VectorStoreServiceTest {
 
     @Test
     void shouldStoreDocumentSuccessfully() {
-
         String text = "Spring AI uses pgvector for semantic search.";
-
-        Map<String, Object> metadata =
-                Map.of("source", "test");
+        Map<String, Object> metadata = Map.of("source", "test");
 
         vectorStoreService.storeText(text, metadata);
 
         verify(vectorStore).add(argThat(documents ->
                 documents.size() == 1
-                && documents.get(0).getText().equals(text)
-                && documents.get(0).getMetadata().equals(metadata)
+                        && documents.get(0).getText().equals(text)
+                        && documents.get(0).getMetadata().equals(metadata)
         ));
     }
 
     @Test
-    void shouldReturnSimilarDocuments() {
+    void shouldStoreDocumentWithNullMetadata() {
+        vectorStoreService.storeText("Test document", null);
 
+        verify(vectorStore).add(argThat(documents ->
+                documents.size() == 1
+                        && documents.get(0).getMetadata().isEmpty()
+        ));
+    }
+
+    @Test
+    void shouldNormalizeMetadataKeys() {
+        Map<String, Object> metadata = Map.of(" source ", "test");
+
+        vectorStoreService.storeText("Test document", metadata);
+
+        verify(vectorStore).add(argThat(documents ->
+                documents.get(0).getMetadata().containsKey("source")
+                        && !documents.get(0).getMetadata().containsKey(" source ")
+        ));
+    }
+
+    @Test
+    void shouldSupportDifferentMetadataValueTypes() {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("source", "document.pdf");
+        metadata.put("page", 5);
+        metadata.put("verified", true);
+        metadata.put("score", 0.95);
+
+        vectorStoreService.storeText("Test document", metadata);
+
+        verify(vectorStore).add(argThat(documents ->
+                documents.get(0).getMetadata().equals(metadata)
+        ));
+    }
+
+    @Test
+    void shouldRejectNullMetadataKey() {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put(null, "test");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText("Test document", metadata));
+    }
+
+    @Test
+    void shouldRejectBlankMetadataKey() {
+        Map<String, Object> metadata = Map.of("   ", "test");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText("Test document", metadata));
+    }
+
+    @Test
+    void shouldRejectNullMetadataValue() {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("source", null);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText("Test document", metadata));
+    }
+
+    @Test
+    void shouldRejectUnsupportedMetadataValueType() {
+        Map<String, Object> metadata =
+                Map.of("tags", List.of("java", "spring"));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText("Test document", metadata));
+    }
+
+    @Test
+    void shouldRejectNonFiniteMetadataNumbers() {
+        Map<String, Object> metadata = Map.of("score", Double.NaN);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText("Test document", metadata));
+    }
+
+    @Test
+    void shouldRejectDuplicateNormalizedMetadataKeys() {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("source", "first");
+        metadata.put(" source ", "second");
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText("Test document", metadata));
+    }
+
+    @Test
+    void shouldRejectNullOrBlankText() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText(null, Map.of()));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeText("   ", Map.of()));
+    }
+
+    @Test
+    void shouldStoreMultipleDocumentsSuccessfully() {
+        List<Document> documents = List.of(
+                new Document("First document", Map.of("source", "first.txt")),
+                new Document("Second document", Map.of("source", "second.txt"))
+        );
+
+        vectorStoreService.storeDocuments(documents);
+
+        verify(vectorStore).add(argThat(storedDocuments ->
+                storedDocuments.size() == 2
+        ));
+    }
+
+    @Test
+    void shouldRejectEmptyDocumentList() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeDocuments(List.of()));
+    }
+
+    @Test
+    void shouldRejectNullDocumentList() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeDocuments(null));
+    }
+
+    @Test
+    void shouldRejectNullDocumentInsideList() {
+        List<Document> documents = new ArrayList<>();
+        documents.add(null);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.storeDocuments(documents));
+    }
+
+    @Test
+    void shouldRejectNullMetadataValueWhenCreatingDocument() {
+        Map<String, Object> metadata = new HashMap<>();
+        metadata.put("source", null);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new Document("Test document", metadata));
+    }
+
+    @Test
+    void shouldReturnSimilarDocuments() {
         String query = "semantic document search";
 
         Document expectedDocument = new Document(
@@ -63,18 +204,31 @@ class VectorStoreServiceTest {
                 vectorStoreService.searchSimilarText(query, 5);
 
         assertEquals(1, results.size());
-        assertEquals(
-                expectedDocument.getText(),
-                results.get(0).getText()
-        );
+        assertEquals(expectedDocument.getText(), results.get(0).getText());
 
         verify(vectorStore).similaritySearch(
                 org.mockito.ArgumentMatchers.<SearchRequest>argThat(
-                        request ->
-                                request.getQuery().equals(query)
+                        request -> request.getQuery().equals(query)
                                 && request.getTopK() == 5
                 )
         );
     }
-}
 
+    @Test
+    void shouldRejectInvalidSearchQuery() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText(null, 5));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText("   ", 5));
+    }
+
+    @Test
+    void shouldRejectInvalidTopK() {
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText("semantic search", 0));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> vectorStoreService.searchSimilarText("semantic search", -1));
+    }
+}
