@@ -36,13 +36,14 @@ public class DocumentProcessingService {
                     "File size must not exceed 10 MB");
         }
 
-        String filename = file.getOriginalFilename();
+        String rawFilename = file.getOriginalFilename();
 
-        if (filename == null || filename.isBlank()) {
+        if (rawFilename == null || rawFilename.isBlank()) {
             throw new IllegalArgumentException(
                     "File name is required");
         }
 
+        String filename = sanitizeFilename(rawFilename);
         String lowerName = filename.toLowerCase(Locale.ROOT);
 
         // 2. Read file bytes
@@ -111,5 +112,16 @@ public class DocumentProcessingService {
 
         // 7. Split documents into chunks
         return textSplitter.apply(documents);
+    }
+
+    private String sanitizeFilename(String rawFilename) {
+        String normalized = rawFilename.replace('\\', '/');
+        int lastSlash = normalized.lastIndexOf('/');
+        String baseName = lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
+        String cleaned = baseName.replaceAll("[\\p{Cntrl}]", "").trim();
+        if (cleaned.isEmpty() || ".".equals(cleaned) || "..".equals(cleaned)) {
+            throw new IllegalArgumentException("Invalid file name");
+        }
+        return cleaned;
     }
 }

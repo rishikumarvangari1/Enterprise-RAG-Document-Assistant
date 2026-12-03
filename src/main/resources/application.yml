@@ -2,25 +2,39 @@ spring:
   application:
     name: enterprise-rag-embedding
 
+  config:
+    import: optional:file:.env[.properties]
+
   servlet:
     multipart:
       max-file-size: 10MB
       max-request-size: 10MB
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/enterprise_rag
-    username: rag_admin
-    password: ${DB_PASSWORD:rag_password123}
+    url: jdbc:${DATABASE_URL_POOLED}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
+    hikari:
+      pool-name: NeonPgVectorPool
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+      idle-timeout: 300000
+      max-lifetime: 900000
+      keepalive-time: 60000
 
   ai:
     model:
+      chat: ollama
       embedding: ollama
 
     ollama:
-      base-url: http://localhost:11434
+      base-url: ${OLLAMA_BASE_URL:https://ollama.com/api}
+      chat:
+        model: ${OLLAMA_CHAT_MODEL:gpt-oss:120b-cloud}
       embedding:
-        model: nomic-embed-text
+        model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text}
 
     vectorstore:
       pgvector:
@@ -30,4 +44,21 @@ spring:
         distance-type: COSINE_DISTANCE
 
 server:
-  port: 8082
+  port: ${PORT:${SERVER_PORT:8082}}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+app:
+  ollama:
+    api-key: ${OLLAMA_API_KEY:}
+    chat-model: ${OLLAMA_CHAT_MODEL:gpt-oss:120b-cloud}
+    connect-timeout-seconds: 15
+    read-timeout-seconds: 60
+
+  database:
+    direct-url: jdbc:${DATABASE_URL:}
+
+  cors:
+    allowed-origins: ${APP_CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}

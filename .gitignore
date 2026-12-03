@@ -1,4 +1,4 @@
-﻿# Maven build output
+# Maven build output
 /target/
 
 # IDE files
@@ -6,10 +6,25 @@
 .vscode/
 *.iml
 
-# Logs
+# Logs and temporary files
 *.log
+*.tmp
+*.temp
+tmp/
+uploads/
+
+# Local database files
+*.db
+*.sqlite
+*.h2.db
+
+# OS files
+.DS_Store
+Thumbs.db
 
 # Environment files and secrets
 .env
 .env.*
 !.env.example
+
+.ollama-local-temp.txt

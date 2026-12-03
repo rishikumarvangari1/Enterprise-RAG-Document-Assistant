@@ -72,15 +72,24 @@ public class EmbeddingController {
     public List<Document> searchSimilarText(
             @RequestBody Map<String, Object> request) {
 
-        String query = (String) request.get("query");
+        Object queryValue = request.get("query");
+        if (queryValue != null && !(queryValue instanceof String)) {
+            throw new IllegalArgumentException("Search query must be a string");
+        }
+        String query = (String) queryValue;
 
         if (query == null || query.isBlank()) {
             throw new IllegalArgumentException("Search query cannot be empty");
         }
 
-        int topK = request.get("topK") == null
+        Object topKValue = request.get("topK");
+        if (topKValue != null && !(topKValue instanceof Number)) {
+            throw new IllegalArgumentException("topK must be a number");
+        }
+
+        int topK = topKValue == null
                 ? 5
-                : ((Number) request.get("topK")).intValue();
+                : ((Number) topKValue).intValue();
 
         if (topK < 1 || topK > 100) {
             throw new IllegalArgumentException("topK must be between 1 and 100");
