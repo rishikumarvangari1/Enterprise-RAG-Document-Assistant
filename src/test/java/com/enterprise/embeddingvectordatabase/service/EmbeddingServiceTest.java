@@ -1,6 +1,6 @@
-
 package com.enterprise.embeddingvectordatabase.service;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -11,10 +11,14 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.ai.embedding.EmbeddingRequest;
+import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -28,14 +32,76 @@ class EmbeddingServiceTest {
 
     @BeforeEach
     void setUp() {
+
         ReflectionTestUtils.setField(
                 embeddingService,
                 "expectedDimensions",
                 2
         );
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "defaultModel",
+                "nomic-embed-text"
+        );
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "allowedModelsCsv",
+                "nomic-embed-text,all-minilm"
+        );
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "cacheEnabled",
+                true
+        );
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "cacheMaxSize",
+                1000
+        );
+
+        // Keep existing tests' original raw-vector expectations.
+        // Feature 7 tests explicitly enable normalization.
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizationEnabled",
+                false
+        );
     }
 
-    // 1. Successful single embedding generation
+    // =========================================================
+    // HELPER METHOD
+    // =========================================================
+
+    private EmbeddingResponse mockResponse(float[]... vectors) {
+
+        List<Embedding> results = Arrays.stream(vectors)
+                .map(vector -> {
+
+                    Embedding embedding = mock(Embedding.class);
+
+                    lenient().when(embedding.getOutput())
+                            .thenReturn(vector);
+
+                    return embedding;
+                })
+                .toList();
+
+        EmbeddingResponse response = mock(EmbeddingResponse.class);
+
+        when(response.getResults())
+                .thenReturn(results);
+
+        return response;
+    }
+
+    // =========================================================
+    // 1-6: DEFAULT SINGLE EMBEDDING GENERATION
+    // =========================================================
+
     @Test
     void shouldGenerateEmbeddingSuccessfully() {
 
@@ -51,7 +117,6 @@ class EmbeddingServiceTest {
         verify(embeddingModel).embed(text);
     }
 
-    // 2. Reject null input
     @Test
     void shouldRejectNullInput() {
 
@@ -63,7 +128,6 @@ class EmbeddingServiceTest {
         verifyNoInteractions(embeddingModel);
     }
 
-    // 3. Reject empty input
     @Test
     void shouldRejectEmptyInput() {
 
@@ -75,7 +139,6 @@ class EmbeddingServiceTest {
         verifyNoInteractions(embeddingModel);
     }
 
-    // 4. Reject blank input
     @Test
     void shouldRejectBlankInput() {
 
@@ -87,7 +150,6 @@ class EmbeddingServiceTest {
         verifyNoInteractions(embeddingModel);
     }
 
-    // 5. Reject null embedding response
     @Test
     void shouldRejectNullEmbeddingResponse() {
 
@@ -100,7 +162,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 6. Reject empty embedding response
     @Test
     void shouldRejectEmptyEmbeddingResponse() {
 
@@ -113,7 +174,10 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 7. Successful batch embedding generation
+    // =========================================================
+    // 7-13: DEFAULT BATCH GENERATION
+    // =========================================================
+
     @Test
     void shouldGenerateEmbeddingsForMultipleTexts() {
 
@@ -147,7 +211,6 @@ class EmbeddingServiceTest {
         verify(embeddingModel).embed(texts);
     }
 
-    // 8. Reject null batch input
     @Test
     void shouldRejectNullBatchInput() {
 
@@ -159,7 +222,6 @@ class EmbeddingServiceTest {
         verifyNoInteractions(embeddingModel);
     }
 
-    // 9. Reject empty batch input
     @Test
     void shouldRejectEmptyBatchInput() {
 
@@ -171,7 +233,6 @@ class EmbeddingServiceTest {
         verifyNoInteractions(embeddingModel);
     }
 
-    // 10. Reject blank text inside batch
     @Test
     void shouldRejectBlankTextInsideBatch() {
 
@@ -189,7 +250,6 @@ class EmbeddingServiceTest {
         verifyNoInteractions(embeddingModel);
     }
 
-    // 11. Reject null batch embedding response
     @Test
     void shouldRejectNullEmbeddingBatchResponse() {
 
@@ -204,7 +264,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 12. Reject incorrect batch response size
     @Test
     void shouldRejectIncorrectEmbeddingBatchSize() {
 
@@ -228,7 +287,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 13. Reject empty vector inside batch
     @Test
     void shouldRejectEmptyVectorInsideBatch() {
 
@@ -248,7 +306,10 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 14. Reject incorrect single embedding dimensions
+    // =========================================================
+    // 14-20: DIMENSION AND NUMERIC VALIDATION
+    // =========================================================
+
     @Test
     void shouldRejectIncorrectEmbeddingDimensions() {
 
@@ -261,7 +322,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 15. Reject incorrect batch embedding dimensions
     @Test
     void shouldRejectIncorrectBatchEmbeddingDimensions() {
 
@@ -281,7 +341,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 16. Reject NaN embedding value
     @Test
     void shouldRejectNaNEmbeddingValue() {
 
@@ -294,7 +353,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 17. Reject positive infinity
     @Test
     void shouldRejectPositiveInfinityEmbeddingValue() {
 
@@ -307,7 +365,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 18. Reject negative infinity
     @Test
     void shouldRejectNegativeInfinityEmbeddingValue() {
 
@@ -320,7 +377,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 19. Reject non-positive expected dimensions
     @Test
     void shouldRejectNonPositiveExpectedDimensions() {
 
@@ -339,7 +395,6 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 20. Reject invalid numeric value inside batch
     @Test
     void shouldRejectInvalidNumericValueInsideBatch() {
 
@@ -359,7 +414,10 @@ class EmbeddingServiceTest {
         );
     }
 
-    // 21. Handle single embedding model exception
+    // =========================================================
+    // 21-22: ERROR HANDLING
+    // =========================================================
+
     @Test
     void shouldHandleEmbeddingModelException() {
 
@@ -377,13 +435,13 @@ class EmbeddingServiceTest {
         );
 
         assertNotNull(exception.getCause());
+
         assertEquals(
                 "Model unavailable",
                 exception.getCause().getMessage()
         );
     }
 
-    // 22. Handle batch embedding model exception
     @Test
     void shouldHandleBatchEmbeddingModelException() {
 
@@ -403,9 +461,575 @@ class EmbeddingServiceTest {
         );
 
         assertNotNull(exception.getCause());
+
         assertEquals(
                 "Batch model unavailable",
                 exception.getCause().getMessage()
+        );
+    }
+
+    // =========================================================
+    // 23-31: MULTIPLE EMBEDDING MODEL SUPPORT
+    // =========================================================
+
+    @Test
+    void shouldGenerateEmbeddingUsingAllowedAlternateModel() {
+
+        String text = "Testing alternate embedding model";
+
+        float[] expectedEmbedding = {0.3f, 0.7f};
+
+        EmbeddingResponse response =
+                mockResponse(expectedEmbedding);
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(response);
+
+        float[] result = embeddingService.generateEmbedding(
+                text,
+                "all-minilm"
+        );
+
+        assertArrayEquals(expectedEmbedding, result);
+
+        verify(embeddingModel).call(any(EmbeddingRequest.class));
+
+        verify(embeddingModel, never()).embed(text);
+    }
+
+    @Test
+    void shouldUseDefaultModelWhenSelectedModelIsNull() {
+
+        String text = "Default model test";
+
+        float[] expectedEmbedding = {0.1f, 0.2f};
+
+        when(embeddingModel.embed(text))
+                .thenReturn(expectedEmbedding);
+
+        float[] result = embeddingService.generateEmbedding(
+                text,
+                null
+        );
+
+        assertArrayEquals(expectedEmbedding, result);
+
+        verify(embeddingModel).embed(text);
+
+        verify(embeddingModel, never())
+                .call(any(EmbeddingRequest.class));
+    }
+
+    @Test
+    void shouldRejectDisallowedEmbeddingModel() {
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingService.generateEmbedding(
+                        "Hello",
+                        "unauthorized-model"
+                )
+        );
+
+        verifyNoInteractions(embeddingModel);
+    }
+
+    @Test
+    void shouldGenerateBatchEmbeddingsUsingAlternateModel() {
+
+        List<String> texts = List.of(
+                "First document",
+                "Second document"
+        );
+
+        float[] first = {0.1f, 0.2f};
+        float[] second = {0.3f, 0.4f};
+
+        EmbeddingResponse response =
+                mockResponse(first, second);
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(response);
+
+        List<float[]> result = embeddingService.generateEmbeddings(
+                texts,
+                "all-minilm"
+        );
+
+        assertEquals(2, result.size());
+
+        assertArrayEquals(first, result.get(0));
+        assertArrayEquals(second, result.get(1));
+
+        verify(embeddingModel).call(any(EmbeddingRequest.class));
+
+        verify(embeddingModel, never()).embed(texts);
+    }
+
+    @Test
+    void shouldRejectDisallowedModelForBatchGeneration() {
+
+        List<String> texts = List.of("Hello", "Java");
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingService.generateEmbeddings(
+                        texts,
+                        "unauthorized-model"
+                )
+        );
+
+        verifyNoInteractions(embeddingModel);
+    }
+
+    @Test
+    void shouldRejectIncorrectDimensionsFromAlternateModel() {
+
+        EmbeddingResponse response = mockResponse(
+                new float[]{0.1f, 0.2f, 0.3f}
+        );
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(response);
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding(
+                        "Hello",
+                        "all-minilm"
+                )
+        );
+
+        verify(embeddingModel).call(any(EmbeddingRequest.class));
+    }
+
+    @Test
+    void shouldRejectIncorrectAlternateModelBatchSize() {
+
+        List<String> texts = List.of(
+                "First document",
+                "Second document"
+        );
+
+        EmbeddingResponse response = mockResponse(
+                new float[]{0.1f, 0.2f}
+        );
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(response);
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbeddings(
+                        texts,
+                        "all-minilm"
+                )
+        );
+
+        verify(embeddingModel).call(any(EmbeddingRequest.class));
+    }
+
+    @Test
+    void shouldHandleAlternateModelGenerationException() {
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenThrow(new RuntimeException("Alternate model unavailable"));
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding(
+                        "Hello",
+                        "all-minilm"
+                )
+        );
+
+        assertEquals(
+                "Embedding generation failed for selected model",
+                exception.getMessage()
+        );
+
+        assertNotNull(exception.getCause());
+
+        assertEquals(
+                "Alternate model unavailable",
+                exception.getCause().getMessage()
+        );
+    }
+
+    @Test
+    void shouldHandleAlternateModelBatchGenerationException() {
+
+        List<String> texts = List.of("Hello", "Java");
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenThrow(new RuntimeException("Alternate batch unavailable"));
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbeddings(
+                        texts,
+                        "all-minilm"
+                )
+        );
+
+        assertEquals(
+                "Batch embedding generation failed for selected model",
+                exception.getMessage()
+        );
+
+        assertNotNull(exception.getCause());
+
+        assertEquals(
+                "Alternate batch unavailable",
+                exception.getCause().getMessage()
+        );
+    }
+
+    // =========================================================
+    // 32-37: AUTOMATIC TEXT PREPROCESSING
+    // =========================================================
+
+    @Test
+    void shouldNormalizeWhitespaceBeforeSingleEmbedding() {
+
+        String originalText =
+                "  Hello    world!  \r\n\r\n  Java\tProgramming  ";
+
+        String cleanedText =
+                "Hello world!\n\nJava Programming";
+
+        float[] expected = {0.1f, 0.2f};
+
+        when(embeddingModel.embed(cleanedText))
+                .thenReturn(expected);
+
+        float[] result =
+                embeddingService.generateEmbedding(originalText);
+
+        assertArrayEquals(expected, result);
+
+        verify(embeddingModel).embed(cleanedText);
+    }
+
+    @Test
+    void shouldNormalizeLineEndingsBeforeEmbedding() {
+
+        String originalText =
+                "First line\r\nSecond line\rThird line";
+
+        String cleanedText =
+                "First line\nSecond line\nThird line";
+
+        float[] expected = {0.1f, 0.2f};
+
+        when(embeddingModel.embed(cleanedText))
+                .thenReturn(expected);
+
+        float[] result =
+                embeddingService.generateEmbedding(originalText);
+
+        assertArrayEquals(expected, result);
+
+        verify(embeddingModel).embed(cleanedText);
+    }
+
+    @Test
+    void shouldRemoveControlCharactersBeforeEmbedding() {
+
+        String originalText = "Hello\u0000 World\u0007!";
+        String cleanedText = "Hello World!";
+
+        float[] expected = {0.1f, 0.2f};
+
+        when(embeddingModel.embed(cleanedText))
+                .thenReturn(expected);
+
+        float[] result =
+                embeddingService.generateEmbedding(originalText);
+
+        assertArrayEquals(expected, result);
+
+        verify(embeddingModel).embed(cleanedText);
+    }
+
+    @Test
+    void shouldPreprocessEveryTextInBatchGeneration() {
+
+        List<String> originalTexts = List.of(
+                "  First   document  ",
+                "Second\t document\r\ncontent"
+        );
+
+        List<String> cleanedTexts = List.of(
+                "First document",
+                "Second document\ncontent"
+        );
+
+        List<float[]> expected = List.of(
+                new float[]{0.1f, 0.2f},
+                new float[]{0.3f, 0.4f}
+        );
+
+        when(embeddingModel.embed(cleanedTexts))
+                .thenReturn(expected);
+
+        List<float[]> result =
+                embeddingService.generateEmbeddings(originalTexts);
+
+        assertEquals(2, result.size());
+
+        assertArrayEquals(expected.get(0), result.get(0));
+        assertArrayEquals(expected.get(1), result.get(1));
+
+        verify(embeddingModel).embed(cleanedTexts);
+    }
+
+    @Test
+    void shouldPreserveUnicodeAndMeaningfulPunctuation() {
+
+        String originalText =
+                "  Café — Java & Spring Boot!  ";
+
+        String cleanedText =
+                "Café — Java & Spring Boot!";
+
+        float[] expected = {0.1f, 0.2f};
+
+        when(embeddingModel.embed(cleanedText))
+                .thenReturn(expected);
+
+        float[] result =
+                embeddingService.generateEmbedding(originalText);
+
+        assertArrayEquals(expected, result);
+
+        verify(embeddingModel).embed(cleanedText);
+    }
+
+    @Test
+    void shouldRejectTextContainingOnlyControlCharacters() {
+
+        String text = "\u0000\u0007\u0001";
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingService.generateEmbedding(text)
+        );
+
+        verifyNoInteractions(embeddingModel);
+    }
+
+    // =========================================================
+    // 38-41: FEATURE 6 - EMBEDDING CACHE
+    // =========================================================
+
+    @Test
+    void shouldReuseCachedEmbeddingForRepeatedText() {
+
+        String text = "Cache test";
+        float[] expected = {0.1f, 0.2f};
+
+        when(embeddingModel.embed(text))
+                .thenReturn(expected);
+
+        float[] first =
+                embeddingService.generateEmbedding(text);
+
+        float[] second =
+                embeddingService.generateEmbedding(text);
+
+        assertArrayEquals(expected, first);
+        assertArrayEquals(expected, second);
+
+        verify(embeddingModel, times(1)).embed(text);
+    }
+
+    @Test
+    void shouldReturnDefensiveCopyFromEmbeddingCache() {
+
+        String text = "Defensive copy test";
+        float[] expected = {0.1f, 0.2f};
+
+        when(embeddingModel.embed(text))
+                .thenReturn(expected);
+
+        float[] first =
+                embeddingService.generateEmbedding(text);
+
+        first[0] = 99.0f;
+
+        float[] second =
+                embeddingService.generateEmbedding(text);
+
+        assertArrayEquals(expected, second);
+
+        verify(embeddingModel, times(1)).embed(text);
+    }
+
+    @Test
+    void shouldCacheBatchEmbeddings() {
+
+        List<String> texts = List.of(
+                "First cache text",
+                "Second cache text"
+        );
+
+        List<float[]> expected = List.of(
+                new float[]{0.1f, 0.2f},
+                new float[]{0.3f, 0.4f}
+        );
+
+        when(embeddingModel.embed(texts))
+                .thenReturn(expected);
+
+        List<float[]> first =
+                embeddingService.generateEmbeddings(texts);
+
+        List<float[]> second =
+                embeddingService.generateEmbeddings(texts);
+
+        assertEquals(2, first.size());
+        assertEquals(2, second.size());
+
+        assertArrayEquals(expected.get(0), second.get(0));
+        assertArrayEquals(expected.get(1), second.get(1));
+
+        verify(embeddingModel, times(1)).embed(texts);
+    }
+
+    @Test
+    void shouldKeepDifferentModelsInSeparateCacheEntries() {
+
+        String text = "Model-specific cache test";
+
+        float[] defaultEmbedding = {0.1f, 0.2f};
+        float[] alternateEmbedding = {0.3f, 0.4f};
+
+        EmbeddingResponse alternateResponse =
+                mockResponse(alternateEmbedding);
+
+        when(embeddingModel.embed(text))
+                .thenReturn(defaultEmbedding);
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(alternateResponse);
+
+        float[] first =
+                embeddingService.generateEmbedding(text);
+
+        float[] second =
+                embeddingService.generateEmbedding(text, "all-minilm");
+
+        float[] third =
+                embeddingService.generateEmbedding(text, "all-minilm");
+
+        assertArrayEquals(defaultEmbedding, first);
+        assertArrayEquals(alternateEmbedding, second);
+        assertArrayEquals(alternateEmbedding, third);
+
+        verify(embeddingModel, times(1)).embed(text);
+
+        verify(embeddingModel, times(1))
+                .call(any(EmbeddingRequest.class));
+    }
+
+    // =========================================================
+    // 42-45: FEATURE 7 - EMBEDDING NORMALIZATION
+    // =========================================================
+
+    @Test
+    void shouldNormalizeEmbeddingToUnitLength() {
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizationEnabled",
+                true
+        );
+
+        when(embeddingModel.embed("Normalization test"))
+                .thenReturn(new float[]{3.0f, 4.0f});
+
+        float[] result =
+                embeddingService.generateEmbedding("Normalization test");
+
+        assertEquals(0.6f, result[0], 0.0001f);
+        assertEquals(0.8f, result[1], 0.0001f);
+
+        double magnitude = Math.sqrt(
+                result[0] * result[0] + result[1] * result[1]
+        );
+
+        assertEquals(1.0, magnitude, 0.0001);
+    }
+
+    @Test
+    void shouldNormalizeBatchEmbeddings() {
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizationEnabled",
+                true
+        );
+
+        List<String> texts = List.of("First", "Second");
+
+        List<float[]> embeddings = List.of(
+                new float[]{3.0f, 4.0f},
+                new float[]{0.0f, 5.0f}
+        );
+
+        when(embeddingModel.embed(texts))
+                .thenReturn(embeddings);
+
+        List<float[]> result =
+                embeddingService.generateEmbeddings(texts);
+
+        assertEquals(0.6f, result.get(0)[0], 0.0001f);
+        assertEquals(0.8f, result.get(0)[1], 0.0001f);
+
+        assertEquals(0.0f, result.get(1)[0], 0.0001f);
+        assertEquals(1.0f, result.get(1)[1], 0.0001f);
+    }
+
+    @Test
+    void shouldNormalizeAlternateModelEmbedding() {
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizationEnabled",
+                true
+        );
+
+        EmbeddingResponse response =
+                mockResponse(new float[]{3.0f, 4.0f});
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(response);
+
+        float[] result = embeddingService.generateEmbedding(
+                "Alternate normalization test",
+                "all-minilm"
+        );
+
+        assertEquals(0.6f, result[0], 0.0001f);
+        assertEquals(0.8f, result[1], 0.0001f);
+    }
+
+    @Test
+    void shouldRejectZeroVectorDuringNormalization() {
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizationEnabled",
+                true
+        );
+
+        when(embeddingModel.embed("Zero vector"))
+                .thenReturn(new float[]{0.0f, 0.0f});
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding("Zero vector")
         );
     }
 }
