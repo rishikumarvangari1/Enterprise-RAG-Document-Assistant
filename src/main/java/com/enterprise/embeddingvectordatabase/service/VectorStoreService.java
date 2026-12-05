@@ -1,24 +1,38 @@
 
 package com.enterprise.embeddingvectordatabase.service;
 
-import org.springframework.ai.document.Document;
-import org.springframework.ai.vectorstore.SearchRequest;
-import org.springframework.ai.vectorstore.VectorStore;
-import org.springframework.stereotype.Service;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
 @Service
 public class VectorStoreService {
 
     private final VectorStore vectorStore;
+    private final EmbeddingModelVersionService modelVersionService;
 
-    public VectorStoreService(VectorStore vectorStore) {
+    @Autowired
+    public VectorStoreService(
+            VectorStore vectorStore,
+            EmbeddingModelVersionService modelVersionService) {
+
         this.vectorStore = vectorStore;
+        this.modelVersionService = modelVersionService != null
+                ? modelVersionService
+                : new EmbeddingModelVersionService();
+    }
+
+    // Backward-compatible constructor for existing tests.
+    public VectorStoreService(VectorStore vectorStore) {
+        this(vectorStore, new EmbeddingModelVersionService());
     }
 
     /**
@@ -35,12 +49,17 @@ public class VectorStoreService {
         Map<String, Object> validatedMetadata =
                 validateAndCopyMetadata(metadata);
 
+        Map<String, Object> trackedMetadata =
+                modelVersionService.addModelVersionMetadata(
+                        validatedMetadata
+                );
+
         String documentId = UUID.randomUUID().toString();
 
         Document document = new Document(
                 documentId,
                 text,
-                validatedMetadata
+                trackedMetadata
         );
 
         vectorStore.add(List.of(document));
@@ -49,7 +68,7 @@ public class VectorStoreService {
     }
 
     /**
-     * Stores multiple documents.
+     * Stores multiple documents with embedding model tracking metadata.
      */
     public void storeDocuments(List<Document> documents) {
 
@@ -70,9 +89,21 @@ public class VectorStoreService {
                 );
             }
 
-            validateAndCopyMetadata(document.getMetadata());
+            Map<String, Object> validatedMetadata =
+                    validateAndCopyMetadata(document.getMetadata());
 
-            validatedDocuments.add(document);
+            Map<String, Object> trackedMetadata =
+                    modelVersionService.addModelVersionMetadata(
+                            validatedMetadata
+                    );
+
+            validatedDocuments.add(
+                    new Document(
+                            document.getId(),
+                            document.getText(),
+                            trackedMetadata
+                    )
+            );
         }
 
         vectorStore.add(validatedDocuments);
@@ -97,10 +128,15 @@ public class VectorStoreService {
         Map<String, Object> validatedMetadata =
                 validateAndCopyMetadata(metadata);
 
+        Map<String, Object> trackedMetadata =
+                modelVersionService.addModelVersionMetadata(
+                        validatedMetadata
+                );
+
         Document updatedDocument = new Document(
                 validatedId,
                 text,
-                validatedMetadata
+                trackedMetadata
         );
 
         vectorStore.add(List.of(updatedDocument));

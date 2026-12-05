@@ -1,3 +1,4 @@
+
 package com.enterprise.embeddingvectordatabase.service;
 
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,19 @@ class VectorStoreServiceTest {
     @InjectMocks
     private VectorStoreService vectorStoreService;
 
+    /**
+     * Verifies that embedding model tracking metadata
+     * is added whenever a document is stored or updated.
+     */
+    private boolean hasModelVersionMetadata(Map<String, Object> metadata) {
+        return "nomic-embed-text".equals(metadata.get("embedding_model"))
+                && "1".equals(metadata.get("embedding_model_version"))
+                && "ollama".equals(metadata.get("embedding_provider"))
+                && Integer.valueOf(768).equals(
+                        metadata.get("embedding_dimensions")
+                );
+    }
+
     @Test
     void shouldStoreDocumentSuccessfully() {
         String text = "Spring AI uses pgvector for semantic search.";
@@ -39,7 +53,12 @@ class VectorStoreServiceTest {
         verify(vectorStore).add(argThat(documents ->
                 documents.size() == 1
                         && documents.get(0).getText().equals(text)
-                        && documents.get(0).getMetadata().equals(metadata)
+                        && "test".equals(
+                                documents.get(0).getMetadata().get("source")
+                        )
+                        && hasModelVersionMetadata(
+                                documents.get(0).getMetadata()
+                        )
         ));
     }
 
@@ -49,7 +68,10 @@ class VectorStoreServiceTest {
 
         verify(vectorStore).add(argThat(documents ->
                 documents.size() == 1
-                        && documents.get(0).getMetadata().isEmpty()
+                        && documents.get(0).getMetadata().size() == 4
+                        && hasModelVersionMetadata(
+                                documents.get(0).getMetadata()
+                        )
         ));
     }
 
@@ -62,6 +84,9 @@ class VectorStoreServiceTest {
         verify(vectorStore).add(argThat(documents ->
                 documents.get(0).getMetadata().containsKey("source")
                         && !documents.get(0).getMetadata().containsKey(" source ")
+                        && hasModelVersionMetadata(
+                                documents.get(0).getMetadata()
+                        )
         ));
     }
 
@@ -75,9 +100,18 @@ class VectorStoreServiceTest {
 
         vectorStoreService.storeText("Test document", metadata);
 
-        verify(vectorStore).add(argThat(documents ->
-                documents.get(0).getMetadata().equals(metadata)
-        ));
+        verify(vectorStore).add(argThat(documents -> {
+            Map<String, Object> storedMetadata =
+                    documents.get(0).getMetadata();
+
+            return "document.pdf".equals(storedMetadata.get("source"))
+                    && Integer.valueOf(5).equals(storedMetadata.get("page"))
+                    && Boolean.TRUE.equals(storedMetadata.get("verified"))
+                    && Double.valueOf(0.95).equals(
+                            storedMetadata.get("score")
+                    )
+                    && hasModelVersionMetadata(storedMetadata);
+        }));
     }
 
     @Test
@@ -153,6 +187,11 @@ class VectorStoreServiceTest {
 
         verify(vectorStore).add(argThat(storedDocuments ->
                 storedDocuments.size() == 2
+                        && storedDocuments.stream().allMatch(document ->
+                                hasModelVersionMetadata(
+                                        document.getMetadata()
+                                )
+                        )
         ));
     }
 
@@ -194,12 +233,18 @@ class VectorStoreServiceTest {
 
         vectorStoreService.updateDocument(id, text, metadata);
 
-        verify(vectorStore).add(argThat(documents ->
-                documents.size() == 1
-                        && documents.get(0).getId().equals(id)
-                        && documents.get(0).getText().equals(text)
-                        && documents.get(0).getMetadata().equals(metadata)
-        ));
+        verify(vectorStore).add(argThat(documents -> {
+            Map<String, Object> storedMetadata =
+                    documents.get(0).getMetadata();
+
+            return documents.size() == 1
+                    && documents.get(0).getId().equals(id)
+                    && documents.get(0).getText().equals(text)
+                    && "updated.pdf".equals(
+                            storedMetadata.get("source")
+                    )
+                    && hasModelVersionMetadata(storedMetadata);
+        }));
     }
 
     @Test
@@ -212,6 +257,9 @@ class VectorStoreServiceTest {
 
         verify(vectorStore).add(argThat(documents ->
                 documents.get(0).getId().equals("document-101")
+                        && hasModelVersionMetadata(
+                                documents.get(0).getMetadata()
+                        )
         ));
     }
 
