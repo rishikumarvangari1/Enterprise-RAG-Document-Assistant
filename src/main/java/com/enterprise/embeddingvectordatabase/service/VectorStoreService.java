@@ -1,3 +1,4 @@
+
 package com.enterprise.embeddingvectordatabase.service;
 
 import org.springframework.ai.document.Document;
@@ -9,6 +10,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class VectorStoreService {
@@ -19,7 +21,10 @@ public class VectorStoreService {
         this.vectorStore = vectorStore;
     }
 
-    public void storeText(String text, Map<String, Object> metadata) {
+    /**
+     * Stores text and returns its generated document ID.
+     */
+    public String storeText(String text, Map<String, Object> metadata) {
 
         if (text == null || text.isBlank()) {
             throw new IllegalArgumentException(
@@ -30,11 +35,22 @@ public class VectorStoreService {
         Map<String, Object> validatedMetadata =
                 validateAndCopyMetadata(metadata);
 
-        Document document = new Document(text, validatedMetadata);
+        String documentId = UUID.randomUUID().toString();
+
+        Document document = new Document(
+                documentId,
+                text,
+                validatedMetadata
+        );
 
         vectorStore.add(List.of(document));
+
+        return documentId;
     }
 
+    /**
+     * Stores multiple documents.
+     */
     public void storeDocuments(List<Document> documents) {
 
         if (documents == null || documents.isEmpty()) {
@@ -143,10 +159,16 @@ public class VectorStoreService {
         return id.trim();
     }
 
+    /**
+     * Searches similar documents.
+     */
     public List<Document> searchSimilarText(String query, int topK) {
         return searchSimilarText(query, topK, 0.0);
     }
 
+    /**
+     * Searches similar documents with a similarity threshold.
+     */
     public List<Document> searchSimilarText(
             String query,
             int topK,
@@ -164,6 +186,9 @@ public class VectorStoreService {
         return vectorStore.similaritySearch(searchRequest);
     }
 
+    /**
+     * Searches documents using a metadata filter.
+     */
     public List<Document> searchSimilarText(
             String query,
             int topK,
@@ -177,6 +202,9 @@ public class VectorStoreService {
         );
     }
 
+    /**
+     * Searches documents using metadata filter and similarity threshold.
+     */
     public List<Document> searchSimilarText(
             String query,
             int topK,
@@ -202,6 +230,9 @@ public class VectorStoreService {
         return vectorStore.similaritySearch(searchRequest);
     }
 
+    /**
+     * Validates search parameters.
+     */
     private void validateSearchParameters(String query, int topK) {
 
         if (query == null || query.isBlank()) {
@@ -217,6 +248,9 @@ public class VectorStoreService {
         }
     }
 
+    /**
+     * Validates the similarity threshold.
+     */
     private void validateSimilarityThreshold(double similarityThreshold) {
 
         if (!Double.isFinite(similarityThreshold)
@@ -229,6 +263,9 @@ public class VectorStoreService {
         }
     }
 
+    /**
+     * Validates and copies metadata.
+     */
     private Map<String, Object> validateAndCopyMetadata(
             Map<String, Object> metadata) {
 
