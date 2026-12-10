@@ -124,6 +124,29 @@ class PgVectorStoreIntegrationTest {
                 "Both original documents should exist"
         );
 
+        // Verify pgvector integrity SQL against the real Testcontainer.
+        Map<String, Object> integrity = jdbcTemplate.queryForMap(
+                """
+                SELECT
+                    COUNT(*) AS total_vectors,
+                    COUNT(*) FILTER (WHERE embedding IS NULL) AS null_embeddings,
+                    COUNT(*) FILTER (
+                        WHERE embedding IS NOT NULL
+                        AND vector_dims(embedding) <> ?
+                    ) AS dimension_mismatches,
+                    COUNT(*) FILTER (
+                        WHERE embedding IS NOT NULL
+                        AND vector_norm(embedding) <= 1e-12
+                    ) AS zero_magnitude_vectors
+                FROM test_vector_store
+                """,
+                DIMENSIONS
+        );
+
+        assertEquals(2L, ((Number) integrity.get("total_vectors")).longValue());
+        assertEquals(0L, ((Number) integrity.get("null_embeddings")).longValue());
+        assertEquals(0L, ((Number) integrity.get("dimension_mismatches")).longValue());
+        assertEquals(0L, ((Number) integrity.get("zero_magnitude_vectors")).longValue());
         // 8. Create a document with a known ID
         String documentId = UUID.randomUUID().toString();
 
@@ -227,6 +250,112 @@ class PgVectorStoreIntegrationTest {
         );
     }
 
+    @Test
+    void shouldIsolateSearchResultsBetweenCollectionsUsingNumericMetadataFilter() {
+
+        DriverManagerDataSource dataSource = new DriverManagerDataSource();
+        dataSource.setDriverClassName("org.postgresql.Driver");
+        dataSource.setUrl(postgres.getJdbcUrl());
+        dataSource.setUsername(postgres.getUsername());
+        dataSource.setPassword(postgres.getPassword());
+
+        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        EmbeddingModel embeddingModel = new DeterministicEmbeddingModel();
+
+        PgVectorStore vectorStore = PgVectorStore.builder(
+                        jdbcTemplate,
+                        embeddingModel
+                )
+                .dimensions(DIMENSIONS)
+                .distanceType(PgVectorStore.PgDistanceType.COSINE_DISTANCE)
+                .indexType(PgVectorStore.PgIndexType.HNSW)
+                .vectorTableName("test_collection_vector_store")
+                .initializeSchema(true)
+                .build();
+
+        vectorStore.afterPropertiesSet();
+
+        VectorStoreService service = new VectorStoreService(vectorStore);
+
+        String alphaText =
+                "Alpha collection confidential document quantum violet";
+        String betaText =
+                "Beta collection confidential document diamond orange";
+
+        service.storeText(alphaText, Map.of("source", "alpha-test"), 101L);
+        service.storeText(betaText, Map.of("source", "beta-test"), 202L);
+
+        List<Document> alphaResults =
+                service.searchSimilarText(alphaText, 10, 101L, 0.0);
+
+        List<Document> betaResults =
+                service.searchSimilarText(betaText, 10, 202L, 0.0);
+        // Verify metadata filtering combined with collection isolation
+        // using the actual Spring AI PGVector filter parser.
+        String combinedFilter =
+                "(source == 'alpha-test') && (collection_id == 101)";
+
+        List<Document> filteredAlphaResults =
+                service.searchSimilarText(
+                        alphaText, 10, combinedFilter, 0.0);
+
+        assertFalse(
+                filteredAlphaResults.isEmpty(),
+                "Combined metadata and collection filters should find Alpha"
+        );
+
+        assertFalse(
+                filteredAlphaResults.stream().anyMatch(
+                        document -> betaText.equals(document.getText())
+                ),
+                "Combined filters must not return Beta collection documents"
+        );
+
+        assertFalse(
+                alphaResults.stream().noneMatch(
+                        document -> alphaText.equals(document.getText())
+                ),
+                "Collection A should retrieve its own document"
+        );
+
+        assertFalse(
+                alphaResults.stream().anyMatch(
+                        document -> betaText.equals(document.getText())
+                ),
+                "Collection A must not retrieve Collection B's document"
+        );
+
+        assertFalse(
+                betaResults.stream().noneMatch(
+                        document -> betaText.equals(document.getText())
+                ),
+                "Collection B should retrieve its own document"
+        );
+
+        assertFalse(
+                betaResults.stream().anyMatch(
+                        document -> alphaText.equals(document.getText())
+                ),
+                "Collection B must not retrieve Collection A's document"
+        );
+
+        Integer alphaMetadataCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM test_collection_vector_store " +
+                "WHERE metadata ->> 'collection_id' = '101' " +
+                "AND json_typeof(metadata -> 'collection_id') = 'number'",
+                Integer.class
+        );
+
+        Integer betaMetadataCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM test_collection_vector_store " +
+                "WHERE metadata ->> 'collection_id' = '202' " +
+                "AND json_typeof(metadata -> 'collection_id') = 'number'",
+                Integer.class
+        );
+
+        assertEquals(1, alphaMetadataCount);
+        assertEquals(1, betaMetadataCount);
+    }
     /**
      * Deterministic embedding model for automated testing.
      *

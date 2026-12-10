@@ -1,8 +1,7 @@
-
 package com.enterprise.embeddingvectordatabase.service;
 
+import com.enterprise.embeddingvectordatabase.monitoring.HealthResponse;
 import com.enterprise.embeddingvectordatabase.monitoring.MonitoringResponse;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,8 +17,7 @@ public class MonitoringService {
     private static final Logger logger =
             LoggerFactory.getLogger(MonitoringService.class);
 
-    private static final String CONNECTION_QUERY =
-            "SELECT 1";
+    private static final String CONNECTION_QUERY = "SELECT 1";
 
     private static final String DATABASE_NAME_QUERY =
             "SELECT current_database()";
@@ -33,8 +31,7 @@ public class MonitoringService {
     private static final String DOCUMENT_COUNT_QUERY =
             "SELECT COUNT(*) FROM public.vector_store";
 
-    private static final String VECTOR_DIMENSIONS_QUERY =
-            """
+    private static final String VECTOR_DIMENSIONS_QUERY = """
             SELECT COALESCE(
                 (
                     SELECT vector_dims(embedding)
@@ -58,6 +55,38 @@ public class MonitoringService {
         this.configuredDimensions = configuredDimensions;
     }
 
+    /**
+     * Lightweight public health check.
+     * Executes only a database connectivity query.
+     */
+    public HealthResponse getHealth() {
+
+        String status = "UP";
+        long startTime = System.nanoTime();
+
+        try {
+            jdbcTemplate.queryForObject(
+                    CONNECTION_QUERY,
+                    Integer.class
+            );
+        } catch (DataAccessException exception) {
+            logger.error("Database health check failed", exception);
+            status = "DOWN";
+        } finally {
+            long elapsedNanos = System.nanoTime() - startTime;
+
+            logger.info(
+                    "Health database query duration: {} ms",
+                    elapsedNanos / 1_000_000.0
+            );
+        }
+
+        return new HealthResponse(status, Instant.now());
+    }
+
+    /**
+     * Detailed diagnostics for authorized administrators.
+     */
     public MonitoringResponse getDiagnostics() {
 
         try {

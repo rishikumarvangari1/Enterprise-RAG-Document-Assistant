@@ -1,5 +1,6 @@
 package com.enterprise.embeddingvectordatabase.service;
 
+import com.enterprise.embeddingvectordatabase.monitoring.HealthResponse;
 import com.enterprise.embeddingvectordatabase.monitoring.MonitoringResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -217,5 +218,45 @@ class MonitoringServiceTest {
         assertEquals("UNKNOWN", response.vectorTableStatus());
         assertEquals(768, response.configuredDimensions());
         assertNotNull(response.checkedAt());
+    }
+
+    @Test
+    void shouldReturnHealthyFromLightweightHealthCheck() {
+
+        when(jdbcTemplate.queryForObject(
+                eq("SELECT 1"),
+                eq(Integer.class)
+        )).thenReturn(1);
+
+        HealthResponse response = monitoringService.getHealth();
+
+        assertEquals("UP", response.status());
+        assertNotNull(response.checkedAt());
+
+        verify(jdbcTemplate).queryForObject(
+                eq("SELECT 1"),
+                eq(Integer.class)
+        );
+    }
+
+    @Test
+    void shouldReturnDownFromLightweightHealthCheck() {
+
+        when(jdbcTemplate.queryForObject(
+                eq("SELECT 1"),
+                eq(Integer.class)
+        )).thenThrow(
+                new DataAccessResourceFailureException("Database unavailable")
+        );
+
+        HealthResponse response = monitoringService.getHealth();
+
+        assertEquals("DOWN", response.status());
+        assertNotNull(response.checkedAt());
+
+        verify(jdbcTemplate).queryForObject(
+                eq("SELECT 1"),
+                eq(Integer.class)
+        );
     }
 }

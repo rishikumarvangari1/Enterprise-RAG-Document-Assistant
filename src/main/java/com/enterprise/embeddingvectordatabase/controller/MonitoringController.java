@@ -1,5 +1,7 @@
+
 package com.enterprise.embeddingvectordatabase.controller;
 
+import com.enterprise.embeddingvectordatabase.monitoring.HealthResponse;
 import com.enterprise.embeddingvectordatabase.monitoring.MonitoringResponse;
 import com.enterprise.embeddingvectordatabase.service.MonitoringService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,8 +19,8 @@ public class MonitoringController {
     }
 
     @GetMapping("/health")
-    public MonitoringResponse getHealth() {
-        return monitoringService.getDiagnostics();
+    public HealthResponse getHealth() {
+        return monitoringService.getHealth();
     }
 
     @GetMapping("/diagnostics")

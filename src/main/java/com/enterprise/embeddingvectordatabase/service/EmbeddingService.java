@@ -1,3 +1,4 @@
+
 package com.enterprise.embeddingvectordatabase.service;
 
 import java.text.Normalizer;
@@ -19,7 +20,10 @@ import org.springframework.ai.embedding.EmbeddingRequest;
 import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.ollama.api.OllamaEmbeddingOptions;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+
+import com.enterprise.embeddingvectordatabase.monitoring.EmbeddingMetrics;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -30,29 +34,42 @@ public class EmbeddingService {
 
     private final EmbeddingModel embeddingModel;
 
+    private EmbeddingMetrics embeddingMetrics = new EmbeddingMetrics();
+
+    @Autowired
+    public void setEmbeddingMetrics(EmbeddingMetrics embeddingMetrics) {
+        this.embeddingMetrics = embeddingMetrics;
+    }
+
     @Value("${spring.ai.vectorstore.pgvector.dimensions:768}")
     private int expectedDimensions = 768;
 
-    @Value("${app.embedding.default-model:nomic-embed-text}")
-    private String defaultModel = "nomic-embed-text";
+    @Value("${app.embedding.default-model:nomic-embed-text:latest}")
+    private String defaultModel = "nomic-embed-text:latest";
 
-    @Value("${app.embedding.allowed-models:nomic-embed-text}")
-    private String allowedModelsCsv = "nomic-embed-text";
+    @Value("${app.embedding.allowed-models:nomic-embed-text:latest}")
+    private String allowedModelsCsv = "nomic-embed-text:latest";
 
+    // Feature 6: Embedding caching.
     @Value("${app.embedding.cache.enabled:true}")
     private boolean cacheEnabled = true;
 
     @Value("${app.embedding.cache.max-size:1000}")
     private int cacheMaxSize = 1000;
 
-    // Feature 7: L2 normalization is enabled by default.
+    private final Map<String, float[]> embeddingCache =
+            new LinkedHashMap<>(16, 0.75f, true);
+
+    // Feature 7: L2 embedding normalization.
     @Value("${app.embedding.normalize:true}")
     private boolean normalizationEnabled = true;
 
-    // Thread-safe access is provided by synchronized cache methods.
-    // Access-order LinkedHashMap provides LRU eviction.
-    private final Map<String, float[]> embeddingCache =
-            new LinkedHashMap<>(16, 0.75f, true);
+    // Feature 8: Embedding quality validation.
+    @Value("${app.embedding.quality.min-magnitude:1.0E-12}")
+    private double minimumEmbeddingMagnitude = 1.0E-12;
+
+    @Value("${app.embedding.quality.normalized-tolerance:0.001}")
+    private double normalizedMagnitudeTolerance = 0.001;
 
     public EmbeddingService(EmbeddingModel embeddingModel) {
         this.embeddingModel = embeddingModel;
@@ -72,11 +89,14 @@ public class EmbeddingService {
         float[] cached = getCachedEmbedding(model, text);
 
         if (cached != null) {
+            embeddingMetrics.recordCacheHits(1);
             logger.debug("Embedding cache hit for default model");
             return cached;
         }
 
         logger.debug("Generating embedding using default model");
+
+        long startedAt = System.nanoTime();
 
         try {
             float[] embedding = embeddingModel.embed(text);
@@ -87,12 +107,15 @@ public class EmbeddingService {
 
             cacheEmbedding(model, text, embedding);
 
+            embeddingMetrics.recordSuccess(System.nanoTime() - startedAt, 1, false, 1, 0);
             return embedding.clone();
 
         } catch (IllegalArgumentException exception) {
+            embeddingMetrics.recordFailure(System.nanoTime() - startedAt, false, 1, 0);
             throw exception;
 
         } catch (RuntimeException exception) {
+            embeddingMetrics.recordFailure(System.nanoTime() - startedAt, false, 1, 0);
             logger.error("Failed to generate embedding", exception);
 
             throw new IllegalStateException(
@@ -122,7 +145,8 @@ public class EmbeddingService {
         float[] cached = getCachedEmbedding(selectedModel, text);
 
         if (cached != null) {
-            logger.debug(
+            embeddingMetrics.recordCacheHits(1);
+logger.debug(
                     "Embedding cache hit for model {}",
                     selectedModel
             );
@@ -134,11 +158,14 @@ public class EmbeddingService {
                 selectedModel
         );
 
-        try {
-            OllamaEmbeddingOptions options =
-                    new OllamaEmbeddingOptions();
+        long startedAt = System.nanoTime();
 
-            options.setModel(selectedModel);
+        try {
+            OllamaEmbeddingOptions options = OllamaEmbeddingOptions.builder()
+
+                    .model(selectedModel)
+
+                    .build();
 
             EmbeddingRequest request = new EmbeddingRequest(
                     List.of(text),
@@ -166,13 +193,16 @@ public class EmbeddingService {
             embedding = normalizeEmbedding(embedding);
 
             cacheEmbedding(selectedModel, text, embedding);
+            embeddingMetrics.recordSuccess(System.nanoTime() - startedAt, 1, false, 1, 0);
 
             return embedding.clone();
 
         } catch (IllegalArgumentException exception) {
+            embeddingMetrics.recordFailure(System.nanoTime() - startedAt, false, 1, 0);
             throw exception;
 
         } catch (RuntimeException exception) {
+            embeddingMetrics.recordFailure(System.nanoTime() - startedAt, false, 1, 0);
             logger.error(
                     "Embedding generation failed for model {}",
                     selectedModel,
@@ -236,7 +266,7 @@ public class EmbeddingService {
         }
 
         logger.info(
-                "Generating batch embeddings using selected model: {}",
+                "Generating batch embeddings using model: {}",
                 selectedModel
         );
 
@@ -265,7 +295,7 @@ public class EmbeddingService {
     }
 
     // =========================================================
-    // 5. EMBEDDING CACHE MANAGEMENT
+    // 5. FEATURE 6: EMBEDDING CACHE MANAGEMENT
     // =========================================================
 
     private String cacheKey(String model, String text) {
@@ -321,27 +351,30 @@ public class EmbeddingService {
                 Collections.nCopies(texts.size(), null)
         );
 
-        List<String> missingTexts = new ArrayList<>();
-        List<Integer> missingIndexes = new ArrayList<>();
+        Map<String, List<Integer>> missingIndexesByText =
+                new LinkedHashMap<>();
 
-        // Check the cache first.
+        int cacheHitCount = 0;
+
         for (int i = 0; i < texts.size(); i++) {
 
-            float[] cached = getCachedEmbedding(
-                    model,
-                    texts.get(i)
-            );
+            String text = texts.get(i);
+
+            float[] cached = getCachedEmbedding(model, text);
 
             if (cached != null) {
                 results.set(i, cached);
+                cacheHitCount++;
             } else {
-                missingTexts.add(texts.get(i));
-                missingIndexes.add(i);
+                missingIndexesByText
+                        .computeIfAbsent(text, key -> new ArrayList<>())
+                        .add(i);
             }
         }
 
-        // Nothing needs to be generated.
-        if (missingTexts.isEmpty()) {
+        embeddingMetrics.recordCacheHits(cacheHitCount);
+
+        if (missingIndexesByText.isEmpty()) {
             logger.debug(
                     "All {} batch embeddings found in cache",
                     texts.size()
@@ -350,67 +383,94 @@ public class EmbeddingService {
             return results;
         }
 
-        List<float[]> generated;
+        List<String> missingTexts = new ArrayList<>(
+                missingIndexesByText.keySet()
+        );
 
-        if (useDefaultModel) {
+        long startedAt = System.nanoTime();
 
-            generated = embeddingModel.embed(missingTexts);
+        try {
+            List<float[]> generated;
 
-        } else {
+            if (useDefaultModel) {
 
-            OllamaEmbeddingOptions options =
-                    new OllamaEmbeddingOptions();
+                generated = embeddingModel.embed(missingTexts);
 
-            options.setModel(model);
+            } else {
 
-            EmbeddingRequest request = new EmbeddingRequest(
-                    missingTexts,
-                    options
-            );
+                OllamaEmbeddingOptions options =
+                        OllamaEmbeddingOptions.builder()
+                                .model(model)
+                                .build();
 
-            EmbeddingResponse response =
-                    embeddingModel.call(request);
+                EmbeddingRequest request = new EmbeddingRequest(
+                        missingTexts,
+                        options
+                );
 
-            if (response == null
-                    || response.getResults() == null
-                    || response.getResults().size() != missingTexts.size()) {
+                EmbeddingResponse response =
+                        embeddingModel.call(request);
 
-                throw new IllegalStateException(
-                        "Embedding model returned an unexpected number of vectors"
+                if (response == null
+                        || response.getResults() == null
+                        || response.getResults().size() != missingTexts.size()) {
+
+                    throw new IllegalStateException(
+                            "Embedding model returned an unexpected number of vectors"
+                    );
+                }
+
+                generated = new ArrayList<>();
+
+                response.getResults().forEach(
+                        result -> generated.add(result.getOutput())
                 );
             }
 
-            generated = new ArrayList<>();
-
-            response.getResults().forEach(
-                    result -> generated.add(result.getOutput())
+            validateEmbeddingBatch(
+                    generated,
+                    missingTexts.size()
             );
-        }
 
-        validateEmbeddingBatch(
-                generated,
-                missingTexts.size()
-        );
+            for (int i = 0; i < generated.size(); i++) {
 
-        // Normalize, restore original input order, and cache vectors.
-        for (int i = 0; i < generated.size(); i++) {
+                String text = missingTexts.get(i);
 
-            int originalIndex = missingIndexes.get(i);
+                float[] embedding = normalizeEmbedding(generated.get(i));
 
-            float[] embedding = normalizeEmbedding(generated.get(i));
+                for (int originalIndex : missingIndexesByText.get(text)) {
+                    results.set(originalIndex, embedding.clone());
+                }
 
-            results.set(originalIndex, embedding.clone());
+                cacheEmbedding(
+                        model,
+                        text,
+                        embedding
+                );
+            }
 
-            cacheEmbedding(
-                    model,
-                    missingTexts.get(i),
-                    embedding
+            embeddingMetrics.recordSuccess(
+                    System.nanoTime() - startedAt,
+                    generated.size(),
+                    true,
+                    texts.size(),
+                    0
             );
-        }
 
-        return results;
+            return results;
+
+        } catch (RuntimeException exception) {
+
+            embeddingMetrics.recordFailure(
+                    System.nanoTime() - startedAt,
+                    true,
+                    texts.size(),
+                    0
+            );
+
+            throw exception;
+        }
     }
-
     // =========================================================
     // 6. AUTOMATIC TEXT PREPROCESSING
     // =========================================================
@@ -605,6 +665,9 @@ public class EmbeddingService {
                 );
             }
         }
+
+        // Feature 8: Validate vector magnitude before normalization.
+        validateEmbeddingQuality(embedding);
     }
 
     // =========================================================
@@ -617,15 +680,10 @@ public class EmbeddingService {
             return embedding.clone();
         }
 
-        double sumOfSquares = 0.0;
+        double magnitude = calculateMagnitude(embedding);
 
-        for (float value : embedding) {
-            sumOfSquares += (double) value * value;
-        }
-
-        double magnitude = Math.sqrt(sumOfSquares);
-
-        if (magnitude == 0.0 || !Double.isFinite(magnitude)) {
+        // Quality validation already checks the configured minimum.
+        if (!Double.isFinite(magnitude) || magnitude == 0.0) {
             throw new IllegalStateException(
                     "Cannot normalize a zero or invalid embedding vector"
             );
@@ -637,6 +695,74 @@ public class EmbeddingService {
             normalized[i] = (float) (embedding[i] / magnitude);
         }
 
+        // Feature 8: Verify normalized output quality.
+        validateNormalizedEmbedding(normalized);
+
         return normalized;
+    }
+
+    // =========================================================
+    // 12. FEATURE 8: EMBEDDING QUALITY VALIDATION
+    // =========================================================
+
+    private void validateEmbeddingQuality(float[] embedding) {
+
+        if (!Double.isFinite(minimumEmbeddingMagnitude)
+                || minimumEmbeddingMagnitude <= 0.0) {
+
+            throw new IllegalStateException(
+                    "Minimum embedding magnitude must be positive and finite"
+            );
+        }
+
+        double magnitude = calculateMagnitude(embedding);
+
+        if (!Double.isFinite(magnitude)
+                || magnitude < minimumEmbeddingMagnitude) {
+
+            throw new IllegalStateException(
+                    "Embedding quality validation failed: "
+                            + "vector magnitude is too small"
+            );
+        }
+    }
+
+    private double calculateMagnitude(float[] embedding) {
+
+        double sumOfSquares = 0.0;
+
+        for (float value : embedding) {
+            sumOfSquares += (double) value * value;
+        }
+
+        return Math.sqrt(sumOfSquares);
+    }
+
+    private void validateNormalizedEmbedding(float[] embedding) {
+
+        if (!normalizationEnabled) {
+            return;
+        }
+
+        if (!Double.isFinite(normalizedMagnitudeTolerance)
+                || normalizedMagnitudeTolerance < 0.0) {
+
+            throw new IllegalStateException(
+                    "Normalized magnitude tolerance must be finite "
+                            + "and non-negative"
+            );
+        }
+
+        double magnitude = calculateMagnitude(embedding);
+
+        if (!Double.isFinite(magnitude)
+                || Math.abs(magnitude - 1.0)
+                        > normalizedMagnitudeTolerance) {
+
+            throw new IllegalStateException(
+                    "Embedding quality validation failed: "
+                            + "normalized vector magnitude is invalid"
+            );
+        }
     }
 }

@@ -4,8 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.model.ollama.autoconfigure.OllamaConnectionDetails;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.web.client.RestClientCustomizer;
-import org.springframework.boot.web.reactive.function.client.WebClientCustomizer;
+import org.springframework.boot.restclient.RestClientCustomizer;
+import org.springframework.boot.webclient.WebClientCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -29,7 +29,7 @@ public class OllamaConfig {
             @Value("${spring.ai.ollama.base-url:https://ollama.com/api}") String rawBaseUrl) {
 
         String normalized = normalizeBaseUrl(rawBaseUrl);
-        logger.info("Configured Ollama base URL: {}", normalized);
+        logger.info("Ollama connection details configured");
         return () -> normalized;
     }
 
@@ -38,6 +38,12 @@ public class OllamaConfig {
             @Value("${app.ollama.api-key:}") String apiKey,
             @Value("${app.ollama.connect-timeout-seconds:15}") long connectTimeoutSeconds,
             @Value("${app.ollama.read-timeout-seconds:60}") long readTimeoutSeconds) {
+
+        if (connectTimeoutSeconds <= 0 || readTimeoutSeconds <= 0) {
+            throw new IllegalArgumentException(
+                    "Ollama HTTP timeout values must be positive."
+            );
+        }
 
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(connectTimeoutSeconds))

@@ -191,4 +191,115 @@ class EmbeddingControllerValidationTest {
         verify(vectorStoreService)
                 .searchSimilarText("Spring AI", 100);
     }
-}
+
+    @Test
+    void shouldUseProvidedSimilarityThreshold() {
+        Map<String, Object> request = Map.of(
+                "query", "Spring AI",
+                "topK", 10,
+                "similarityThreshold", 0.75
+        );
+
+        when(vectorStoreService.searchSimilarText("Spring AI", 10, 0.75))
+                .thenReturn(List.<Document>of());
+
+        embeddingController.searchSimilarText(request);
+
+        verify(vectorStoreService)
+                .searchSimilarText("Spring AI", 10, 0.75);
+    }
+
+    @Test
+    void shouldRejectSimilarityThresholdAboveMaximum() {
+        Map<String, Object> request = Map.of(
+                "query", "Spring AI",
+                "similarityThreshold", 1.1
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingController.searchSimilarText(request)
+        );
+
+        verifyNoInteractions(embeddingService, vectorStoreService);
+    }
+
+    @Test
+    void shouldRejectFractionalTopK() {
+        Map<String, Object> request = Map.of(
+                "query", "Spring AI",
+                "topK", 5.5
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingController.searchSimilarText(request)
+        );
+
+        verifyNoInteractions(embeddingService, vectorStoreService);
+    }
+    @Test
+    void shouldApplyMetadataFilterThroughController() {
+        Map<String, Object> request = Map.of(
+                "query", "Spring AI",
+                "filterExpression", "source == 'document.pdf'"
+        );
+
+        when(vectorStoreService.searchSimilarText(
+                "Spring AI", 5, "source == 'document.pdf'"))
+                .thenReturn(List.<Document>of());
+
+        embeddingController.searchSimilarText(request);
+
+        verify(vectorStoreService).searchSimilarText(
+                "Spring AI", 5, "source == 'document.pdf'");
+    }
+
+    @Test
+    void shouldApplyMetadataFilterAndSimilarityThreshold() {
+        Map<String, Object> request = Map.of(
+                "query", "Spring AI",
+                "topK", 10,
+                "filterExpression", "department == 'research'",
+                "similarityThreshold", 0.75
+        );
+
+        when(vectorStoreService.searchSimilarText(
+                "Spring AI", 10, "department == 'research'", 0.75))
+                .thenReturn(List.<Document>of());
+
+        embeddingController.searchSimilarText(request);
+
+        verify(vectorStoreService).searchSimilarText(
+                "Spring AI", 10, "department == 'research'", 0.75);
+    }
+
+    @Test
+    void shouldRejectNonStringMetadataFilter() {
+        Map<String, Object> request = Map.of(
+                "query", "Spring AI",
+                "filterExpression", 123
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingController.searchSimilarText(request)
+        );
+
+        verifyNoInteractions(embeddingService, vectorStoreService);
+    }
+
+    @Test
+    void shouldRejectBlankMetadataFilter() {
+        Map<String, Object> request = Map.of(
+                "query", "Spring AI",
+                "filterExpression", "   "
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingController.searchSimilarText(request)
+        );
+
+        verifyNoInteractions(embeddingService, vectorStoreService);
+    }}

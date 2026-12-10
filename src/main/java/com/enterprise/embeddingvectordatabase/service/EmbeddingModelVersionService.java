@@ -9,8 +9,8 @@ import org.springframework.stereotype.Service;
 @Service
 public class EmbeddingModelVersionService {
 
-    @Value("${app.embedding.default-model:nomic-embed-text}")
-    private String modelName = "nomic-embed-text";
+    @Value("${app.embedding.default-model:nomic-embed-text:latest}")
+    private String modelName = "nomic-embed-text:latest";
 
     @Value("${app.embedding.model-version:1}")
     private String modelVersion = "1";

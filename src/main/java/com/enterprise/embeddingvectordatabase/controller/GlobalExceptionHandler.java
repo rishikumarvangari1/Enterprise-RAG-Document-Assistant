@@ -8,6 +8,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
@@ -48,13 +50,13 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> handleIllegalStateException(
             IllegalStateException exception) {
 
-        logger.error("Service operation failed: {}", exception.getMessage());
-        return errorResponse(HttpStatus.BAD_GATEWAY, exception.getMessage());
+        logger.error("Service operation failed (exceptionType={})", exception.getClass().getSimpleName());
+        return errorResponse(HttpStatus.BAD_GATEWAY, "A service operation failed. Please try again later.");
     }
 
     @ExceptionHandler({NonTransientAiException.class, TransientAiException.class})
     public ResponseEntity<Map<String, Object>> handleAiClientException(RuntimeException exception) {
-        logger.error("External AI service request failed: {}", exception.getMessage());
+        logger.error("External AI service request failed (exceptionType={})", exception.getClass().getSimpleName());
         return errorResponse(HttpStatus.BAD_GATEWAY, "External AI service request failed");
     }
 
@@ -64,6 +66,26 @@ public class GlobalExceptionHandler {
         return errorResponse(HttpStatus.UNPROCESSABLE_ENTITY, "Failed to read uploaded document");
     }
 
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<Map<String, Object>> handleMethodArgumentNotValidException(
+            MethodArgumentNotValidException exception) {
+
+        return errorResponse(
+                HttpStatus.BAD_REQUEST,
+                "Invalid request. Please check the submitted fields."
+        );
+    }
+
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<Map<String, Object>> handleResponseStatusException(
+            ResponseStatusException exception) {
+
+        HttpStatus status = HttpStatus.valueOf(
+                exception.getStatusCode().value()
+        );
+
+        return errorResponse(status, exception.getReason());
+    }
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> handleUnexpectedException(Exception exception) {
         logger.error("Unexpected error while processing request", exception);

@@ -28,3 +28,31 @@ Thumbs.db
 !.env.example
 
 .ollama-local-temp.txt
+
+# PostgreSQL database backups
+/database-backups/
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local backups, logs and env files
+*.bak
+*.bak-*
+*.bak.*
+*.backup
+*.backup-*
+*.backup_*
+*.hybrid-backup
+*.previous
+*.log
+*.log.*
+*.err
+*.out
+build-error.txt
+full-test-result.txt
+.env
+.env.*
+!.env.example

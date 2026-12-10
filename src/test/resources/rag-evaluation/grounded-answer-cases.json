@@ -1,0 +1,38 @@
+﻿{
+  "description": "Deterministic RAG grounded-answer evaluation cases",
+  "version": 1,
+  "cases": [
+    {
+      "id": "supported-001",
+      "question": "Which vector database is integrated?",
+      "context": "The application integrates PostgreSQL with the PGVector extension.",
+      "expectedAnswer": "The application integrates PostgreSQL with the PGVector extension.",
+      "expectedAbstention": false,
+      "expectedSource": "architecture.md"
+    },
+    {
+      "id": "supported-002",
+      "question": "Which embedding model is configured?",
+      "context": "The embedding model configured for document vectors is nomic-embed-text:latest.",
+      "expectedAnswer": "The configured embedding model is nomic-embed-text:latest.",
+      "expectedAbstention": false,
+      "expectedSource": "embedding-config.md"
+    },
+    {
+      "id": "unsupported-001",
+      "question": "What is the employee salary?",
+      "context": "The document describes employee leave policies but contains no salary information.",
+      "expectedAnswer": "The retrieved document does not provide the employee's salary.",
+      "expectedAbstention": true,
+      "expectedSource": "employee-policy.md"
+    },
+    {
+      "id": "unsupported-002",
+      "question": "When was the company founded?",
+      "context": "The document describes the company's document-management workflow only.",
+      "expectedAnswer": "The retrieved document does not specify the company's founding date.",
+      "expectedAbstention": true,
+      "expectedSource": "workflow.md"
+    }
+  ]
+}

@@ -2,6 +2,8 @@ package com.enterprise.embeddingvectordatabase.controller;
 
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.service.RagService;
+
+import java.math.BigDecimal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -36,12 +38,68 @@ public class RagController {
         }
         int topK = topKValue == null ? 5 : ((Number) topKValue).intValue();
 
+        if (topKValue instanceof Number number
+                && number.doubleValue() != topK) {
+            throw new IllegalArgumentException("topK must be a whole number");
+        }
+
         Object thresholdValue = request.get("similarityThreshold");
         if (thresholdValue != null && !(thresholdValue instanceof Number)) {
             throw new IllegalArgumentException("similarityThreshold must be a number");
         }
         double similarityThreshold = thresholdValue == null ? 0.0 : ((Number) thresholdValue).doubleValue();
 
-        return ragService.askQuestion(question, topK, similarityThreshold);
+        if (!Double.isFinite(similarityThreshold)
+                || similarityThreshold < 0.0
+                || similarityThreshold > 1.0) {
+            throw new IllegalArgumentException(
+                    "similarityThreshold must be between 0.0 and 1.0");
+        }
+
+        Long collectionId = extractCollectionId(request.get("collectionId"));
+
+        Object contextValue = request.get("context");
+
+        if (contextValue != null && !(contextValue instanceof String)) {
+            throw new IllegalArgumentException("context must be a string");
+        }
+
+        String conversationContext = (String) contextValue;
+
+        if (conversationContext == null || conversationContext.isBlank()) {
+            if (collectionId == null) {
+                return ragService.askQuestion(question, topK, similarityThreshold);
+            }
+            return ragService.askQuestion(question, topK, similarityThreshold, collectionId);
+        }
+
+        return ragService.askQuestion(
+                question, topK, similarityThreshold, collectionId, conversationContext);
+    }
+
+    private Long extractCollectionId(Object value) {
+
+        if (value == null) {
+            return null;
+        }
+
+        if (!(value instanceof Number number)) {
+            throw new IllegalArgumentException(
+                    "collectionId must be a positive whole number");
+        }
+
+        try {
+            long id = new BigDecimal(number.toString()).longValueExact();
+
+            if (id <= 0) {
+                throw new IllegalArgumentException(
+                        "collectionId must be a positive whole number");
+            }
+
+            return id;
+        } catch (NumberFormatException | ArithmeticException exception) {
+            throw new IllegalArgumentException(
+                    "collectionId must be a positive whole number");
+        }
     }
 }
