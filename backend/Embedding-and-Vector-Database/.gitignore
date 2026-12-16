@@ -1,0 +1,58 @@
+# Maven build output
+/target/
+
+# IDE files
+.idea/
+.vscode/
+*.iml
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+tmp/
+uploads/
+
+# Local database files
+*.db
+*.sqlite
+*.h2.db
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment files and secrets
+.env
+.env.*
+!.env.example
+
+.ollama-local-temp.txt
+
+# PostgreSQL database backups
+/database-backups/
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local backups, logs and env files
+*.bak
+*.bak-*
+*.bak.*
+*.backup
+*.backup-*
+*.backup_*
+*.hybrid-backup
+*.previous
+*.log
+*.log.*
+*.err
+*.out
+build-error.txt
+full-test-result.txt
+.env
+.env.*
+!.env.example
