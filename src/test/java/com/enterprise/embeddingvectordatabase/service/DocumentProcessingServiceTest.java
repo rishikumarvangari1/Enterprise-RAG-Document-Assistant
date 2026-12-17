@@ -164,6 +164,90 @@ class DocumentProcessingServiceTest {
         );
     }
 
+    // Test 8: Reject file with missing filename
+    @Test
+    void shouldRejectFileWithMissingFilename() {
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                null,
+                "text/plain",
+                "Sample document content".getBytes()
+        );
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> processingService.processFile(file)
+        );
+
+        assertEquals("File name is required", exception.getMessage());
+    }
+
+    // Test 9: Process TXT file with uppercase extension
+    @Test
+    void shouldProcessUppercaseTxtExtension() throws Exception {
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "SAMPLE.TXT",
+                "text/plain",
+                "This is a valid uppercase TXT file.".getBytes()
+        );
+
+        List<Document> documents =
+                processingService.processFile(file);
+
+        assertNotNull(documents);
+        assertFalse(documents.isEmpty());
+    }
+
+    // Test 10: Process PDF file with uppercase extension
+    @Test
+    void shouldProcessUppercasePdfExtension() throws Exception {
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "SAMPLE.PDF",
+                "application/pdf",
+                createSamplePdf()
+        );
+
+        List<Document> documents =
+                processingService.processFile(file);
+
+        assertNotNull(documents);
+        assertFalse(documents.isEmpty());
+    }
+
+    // Test 11: Reject PDF containing no readable text
+    @Test
+    void shouldRejectPdfWithoutReadableText() throws Exception {
+
+        byte[] pdfBytes;
+
+        try (PDDocument pdfDocument = new PDDocument();
+             ByteArrayOutputStream outputStream =
+                     new ByteArrayOutputStream()) {
+
+            pdfDocument.addPage(new PDPage());
+            pdfDocument.save(outputStream);
+            pdfBytes = outputStream.toByteArray();
+        }
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file",
+                "blank.pdf",
+                "application/pdf",
+                pdfBytes
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> processingService.processFile(file)
+        );
+    }
+
+
     // Helper method to create a sample PDF
     private byte[] createSamplePdf() throws Exception {
 
