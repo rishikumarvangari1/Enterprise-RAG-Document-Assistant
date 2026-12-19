@@ -1,14 +1,16 @@
 package com.enterprise.embeddingvectordatabase.controller;
 
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
+import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
 import com.enterprise.embeddingvectordatabase.service.RagService;
-
-import java.math.BigDecimal;
+import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.math.BigDecimal;
 import java.util.Map;
 
 @RestController
@@ -23,6 +25,47 @@ public class RagController {
 
     @PostMapping("/ask")
     public RagResponse askQuestion(@RequestBody Map<String, Object> request) {
+        RagQueryParams params = parseAndValidateRequest(request);
+
+        if (params.conversationContext() == null || params.conversationContext().isBlank()) {
+            if (params.collectionId() == null) {
+                return ragService.askQuestion(params.question(), params.topK(), params.similarityThreshold());
+            }
+            return ragService.askQuestion(
+                    params.question(), params.topK(), params.similarityThreshold(), params.collectionId());
+        }
+
+        return ragService.askQuestion(
+                params.question(),
+                params.topK(),
+                params.similarityThreshold(),
+                params.collectionId(),
+                params.conversationContext());
+    }
+
+    @PostMapping("/structured")
+    public StructuredRagResponse askStructured(@RequestBody Map<String, Object> request) {
+        RagQueryParams params = parseAndValidateRequest(request);
+        return ragService.askStructured(
+                params.question(),
+                params.topK(),
+                params.similarityThreshold(),
+                params.collectionId(),
+                params.conversationContext());
+    }
+
+    @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamQuestion(@RequestBody Map<String, Object> request) {
+        RagQueryParams params = parseAndValidateRequest(request);
+        return ragService.streamQuestion(
+                params.question(),
+                params.topK(),
+                params.similarityThreshold(),
+                params.collectionId(),
+                params.conversationContext());
+    }
+
+    private RagQueryParams parseAndValidateRequest(Map<String, Object> request) {
         Object questionValue = request.containsKey("question")
                 ? request.get("question")
                 : request.get("query");
@@ -65,16 +108,7 @@ public class RagController {
         }
 
         String conversationContext = (String) contextValue;
-
-        if (conversationContext == null || conversationContext.isBlank()) {
-            if (collectionId == null) {
-                return ragService.askQuestion(question, topK, similarityThreshold);
-            }
-            return ragService.askQuestion(question, topK, similarityThreshold, collectionId);
-        }
-
-        return ragService.askQuestion(
-                question, topK, similarityThreshold, collectionId, conversationContext);
+        return new RagQueryParams(question, topK, similarityThreshold, collectionId, conversationContext);
     }
 
     private Long extractCollectionId(Object value) {
@@ -101,5 +135,14 @@ public class RagController {
             throw new IllegalArgumentException(
                     "collectionId must be a positive whole number");
         }
+    }
+
+    private record RagQueryParams(
+            String question,
+            int topK,
+            double similarityThreshold,
+            Long collectionId,
+            String conversationContext
+    ) {
     }
 }
