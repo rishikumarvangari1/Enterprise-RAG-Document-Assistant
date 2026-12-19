@@ -1,0 +1,40 @@
+:root {
+  /* Brand colors */
+  --color-primary: #243447;
+  --color-primary-dark: #182635;
+  --color-primary-light: #E9EEF2;
+
+  /* Neutral colors */
+  --color-bg: #F4F1EA;
+  --color-surface: #FFFDF9;
+  --color-border: #DEDAD1;
+  --color-text: #252A30;
+  --color-text-muted: #78818B;
+
+  /* Status colors */
+  --color-success: #64816C;
+  --color-warning: #C18B43;
+  --color-danger: #B65D52;
+
+  /* Sidebar */
+  --sidebar-bg: #182635;
+  --sidebar-text: #E9EEF2;
+  --sidebar-width: 260px;
+  --header-height: 64px;
+
+  /* Accent */
+  --color-accent: #B87952;
+
+  /* Spacing and shape */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --radius: 10px;
+  --shadow: 0 1px 3px rgba(37, 42, 48, 0.07);
+
+  /* Font */
+  --font-family: "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+}

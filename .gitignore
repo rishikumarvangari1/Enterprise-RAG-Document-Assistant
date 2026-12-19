@@ -1,0 +1,79 @@
+﻿# ==============================
+# Environment variables and secrets
+# ==============================
+.env
+.env.*
+!.env.example
+
+# ==============================
+# Frontend dependencies and builds
+# ==============================
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# ==============================
+# Backend Maven build output
+# ==============================
+backend/target/
+
+# ==============================
+# IDE files
+# ==============================
+.idea/
+.vscode/
+*.iml
+
+# ==============================
+# Logs and temporary files
+# ==============================
+*.log
+*.log.*
+*.tmp
+*.temp
+*.err
+*.out
+
+# ==============================
+# Database local files and backups
+# ==============================
+*.db
+*.sqlite
+*.h2.db
+database-backups/
+
+# ==============================
+# OS files
+# ==============================
+.DS_Store
+Thumbs.db
+
+# ==============================
+# Certificates and private keys
+# ==============================
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ==============================
+# Local backup files
+# ==============================
+*.bak
+*.bak-*
+*.bak.*
+*.backup
+*.backup-*
+*.backup_*
+*.hybrid-backup
+*.previous
+
+# Preserve project resource logs
+!project-resources/monitoring/logs/*.log
+
+# Preserve remote main protections
+/target/
+target/
+tmp/
+uploads/
+.ollama-local-temp.txt

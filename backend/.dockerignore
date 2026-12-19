@@ -1,0 +1,14 @@
+﻿.git
+.gitignore
+.env
+.env.*
+!.env.example
+target
+logs
+*.log
+*.bak
+*.backup_*
+.idea
+.vscode
+.DS_Store
+Thumbs.db

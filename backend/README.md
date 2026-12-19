@@ -1,0 +1,94 @@
+# Enterprise RAG Document Assistant
+
+An enterprise Retrieval-Augmented Generation (RAG) backend built with **Java 21**, **Spring Boot 4.2.0**, **Spring Security 7.2.0**, **Spring AI 2.1.0**, **PostgreSQL 18 + PGVector (Neon)**, **Flyway**, and **Ollama**.
+
+## 1. Project Overview
+
+The application ingests PDF and plain-text documents, extracts and chunks their text, generates and validates 768-dimensional vector embeddings, stores them in PostgreSQL with PGVector (`HNSW` + `COSINE_DISTANCE`), supports hybrid search (semantic + PostgreSQL full-text search), MMR diversity retrieval, reranking, semantic deduplication, JWT-based authentication (`USER` / `ADMIN` roles), and grounded RAG question answering with source references.
+
+## 2. Technology Stack
+
+- **Language:** Java 21
+- **Framework:** Spring Boot 4.2.0, Spring Security 7.2.0 (Stateless JWT OAuth2 Resource Server)
+- **AI / RAG:** Spring AI 2.1.0 (`spring-ai-starter-model-ollama`, `spring-ai-starter-vector-store-pgvector`, `spring-ai-pdf-document-reader`)
+- **Database & Migrations:** PostgreSQL 18 with `pgvector` extension (Neon Serverless PostgreSQL), Flyway, HikariCP
+- **Build Tool:** Maven
+- **Testing & Quality:** JUnit 5, Mockito, REST Assured (`spring-mock-mvc`), Testcontainers (`pgvector/pgvector:pg17`, `postgres:17`), JaCoCo `0.8.16`, PITest `1.30.2`
+
+## 3. Architecture Overview
+
+- **Authentication & Collections (`auth/`, `collection/`):**
+  - `AuthController` — User registration (`USER` role) and JWT login (`/api/auth/register`, `/api/auth/login`)
+  - `PasswordResetController` — Password-reset token flow (`/api/auth/forgot-password`, `/api/auth/reset-password`; optional `JavaMailSender`)
+  - `DocumentCollectionController` — Document collection CRUD (`/api/collections/**`, writes restricted to `ADMIN`)
+- **Controllers (`controller/`):**
+  - `DocumentUploadController` — Multipart PDF/TXT upload (`/api/documents/upload`, max 10 MB)
+  - `EmbeddingController` — Embedding generation, storage, collection-scoped updates, single/batch/collection deletions, duplicate checks, semantic search, and hybrid search (`/api/embeddings/*`)
+  - `RagController` — Grounded RAG question answering (`/api/rag/ask`)
+  - `MonitoringController`, `EmbeddingMetricsController`, `RetrievalMetricsController`, `VectorIndexPerformanceController`, `VectorIntegrityController` — Public health (`/api/monitoring/health`) and `ADMIN`-protected diagnostics/metrics (`/api/monitoring/*`)
+  - `GlobalExceptionHandler` — Centralized REST error handling
+- **Services (`service/`):**
+  - `DocumentProcessingService` — File validation, filename sanitization, PDF/TXT extraction, token-based chunking, and concurrency limiting
+  - `EmbeddingService` — Single/batch embedding generation, caching, L2 normalization, and quality validation (768-dim, finiteness, zero-vector checks)
+  - `VectorStoreService` — `@Transactional` PGVector CRUD, collection-isolated updates, batch/collection cleanup, and similarity/metadata search
+  - `HybridSearchService`, `MmrRetrievalService`, `RerankingService`, `SemanticDuplicateFilteringService`, `QueryNormalizationService` — Hybrid RRF, diversity, reranking, and deduplication
+  - `RagService` — Context-aware bounded prompt assembly and grounded chat completion
+  - `MonitoringService`, `VectorIndexPerformanceService`, `VectorIntegrityService`, `DatabaseBackupService` — Database/HNSW diagnostics, vector integrity, and backup/restore support
+
+## 4. Prerequisites
+
+- Java 21 (JDK 21)
+- Maven 3.9+
+- Neon PostgreSQL database (or PostgreSQL 15+ with `pgvector` enabled)
+- Ollama Cloud API key or local Ollama instance (`nomic-embed-text:latest` and chat model)
+- Docker (required for Testcontainers integration tests)
+
+## 5. Installation & Environment Configuration
+
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/rishikumarvangari1/Enterprise-RAG-Document-Assistant.git
+   cd Enterprise-RAG-Document-Assistant
+   ```
+2. Copy `.env.example` to `.env` and fill in your credentials (never commit `.env` to Git):
+   ```bash
+   cp .env.example .env
+   ```
+3. Configure `.env` with `DATABASE_URL`, `DATABASE_URL_POOLED`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OLLAMA_BASE_URL`, `OLLAMA_API_KEY`, `OLLAMA_EMBEDDING_MODEL`, and `OLLAMA_CHAT_MODEL`.
+   > **Note:** `DATABASE_URL` and `DATABASE_URL_POOLED` must start with `postgresql://` without `jdbc:` or embedded `username:password@`; `application.yml` prepends `jdbc:` and passes `DB_USERNAME` / `DB_PASSWORD` separately to HikariCP.
+
+## 6. Build & Run Instructions
+
+```bash
+mvn clean validate
+mvn verify
+java -jar target/embedding-vector-database-1.0.0.jar
+```
+
+The application starts on port `8082` (override with `SERVER_PORT`).
+
+## 7. API Endpoints
+
+| Method | Endpoint | Access | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/monitoring/health` | Public | Database & application health |
+| `POST` | `/api/auth/register` | Public | Register a `USER` account |
+| `POST` | `/api/auth/login` | Public | Authenticate and receive a JWT |
+| `POST` | `/api/auth/forgot-password` / `reset-password` | Public | Password-reset token flow |
+| `GET` | `/api/monitoring/diagnostics`, `/embeddings`, `/retrieval`, `/vector-index-performance`, `/vector-integrity` | `ADMIN` | Live diagnostics, metrics & HNSW checks |
+| `GET` | `/api/collections`, `/api/collections/{id}` | Authenticated | List / inspect collections |
+| `POST` / `PUT` / `DELETE` | `/api/collections/**` | `ADMIN` | Manage document collections |
+| `POST` | `/api/documents/upload` | Authenticated | Upload `.pdf` or `.txt` (`multipart/form-data`) |
+| `POST` | `/api/embeddings/generate`, `/store`, `/search`, `/hybrid-search`, `/check-duplicates` | Authenticated | Embeddings, storage & retrieval |
+| `PUT` / `DELETE` | `/api/embeddings/{id}`, `/collection/{collectionId}`, `/delete-batch` | `ADMIN` | Transactional vector updates & deletions |
+| `POST` | `/api/rag/ask` | Authenticated | Grounded RAG Q&A with source citations |
+
+## 8. Testing & Coverage
+
+```bash
+mvn verify
+mvn test -Dtest=PgVectorContainerTest,AppUsersFlywayMigrationTest
+mvn org.pitest:pitest-maven:mutationCoverage
+```
+
+JaCoCo coverage reports are generated in `target/site/jacoco/index.html`.

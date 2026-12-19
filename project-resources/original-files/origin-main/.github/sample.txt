@@ -1,0 +1,1 @@
+Artificial Intelligence helps computers perform tasks that normally require human intelligence. Retrieval Augmented Generation combines document search with language models.
