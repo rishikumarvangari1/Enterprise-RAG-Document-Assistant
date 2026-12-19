@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.document.Document;
@@ -346,10 +347,10 @@ public class RagService {
                 retrievedContext.documents(),
                 MAX_CONTEXT_CHARS);
 
-        Prompt prompt = promptTemplateService.createQaPrompt(
+        Prompt prompt = ensurePromptOptions(promptTemplateService.createQaPrompt(
                 retrievedContext.trimmedQuestion(),
                 taggedContext,
-                retrievedContext.boundedConversationContext());
+                retrievedContext.boundedConversationContext()));
 
         ChatClient client = resolveChatClient();
         try {
@@ -534,11 +535,11 @@ public class RagService {
         BeanOutputConverter<StructuredRagPayload> outputConverter =
                 new BeanOutputConverter<>(StructuredRagPayload.class);
 
-        Prompt structuredPrompt = promptTemplateService.createStructuredPrompt(
+        Prompt structuredPrompt = ensurePromptOptions(promptTemplateService.createStructuredPrompt(
                 retrievedContext.trimmedQuestion(),
                 taggedContext,
                 retrievedContext.boundedConversationContext(),
-                outputConverter.getFormat());
+                outputConverter.getFormat()));
 
         ChatClient client = resolveChatClient();
         String rawResponse;
@@ -656,6 +657,13 @@ public class RagService {
         }
         this.chatClient = ChatClient.create(this.chatModel);
         return this.chatClient;
+    }
+
+    private Prompt ensurePromptOptions(Prompt prompt) {
+        if (prompt.getOptions() == null && chatModel != null && chatModel.getOptions() == null) {
+            return new Prompt(prompt.getInstructions(), ChatOptions.builder().build());
+        }
+        return prompt;
     }
 
     private RetrievedContext retrieveContextDocuments(
