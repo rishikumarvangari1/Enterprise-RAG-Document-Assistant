@@ -6,6 +6,7 @@ import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrityService;
 import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
 import com.enterprise.embeddingvectordatabase.rag.RagAnswerConfidenceEvaluator;
+import com.enterprise.embeddingvectordatabase.rag.RagGenerationAudit;
 import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.rag.StructuredCitation;
@@ -452,6 +453,12 @@ public class RagService {
                         CitationIntegrity integrity = citationIntegrityService.validate(
                                 streamedAnswer.toString().trim(),
                                 availableSourceIds);
+                        logger.debug("RAG generation audit: {}", RagGenerationAudit.of(
+                                "STREAM",
+                                retrievedContext.documents().size(),
+                                integrity,
+                                1.0,
+                                0L).toLogSummary());
                         sendSseEvent(emitter, "integrity", integrity);
                         sendSseEvent(emitter, "done", "[DONE]");
                         emitter.complete();
@@ -663,6 +670,12 @@ public class RagService {
                     payload.confidenceScore(),
                     payload.foundInContext(),
                     integrity);
+            logger.debug("RAG generation audit: {}", RagGenerationAudit.of(
+                    "STRUCTURED",
+                    retrieved.size(),
+                    integrity,
+                    boundedConfidence,
+                    System.nanoTime() - chatGenerationStarted).toLogSummary());
 
             return new StructuredRagResponse(
                     true,
