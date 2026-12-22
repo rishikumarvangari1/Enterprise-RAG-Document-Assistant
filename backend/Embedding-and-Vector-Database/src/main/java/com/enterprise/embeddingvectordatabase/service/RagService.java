@@ -384,6 +384,8 @@ public class RagService {
 
         List<StructuredCitation> citations =
                 promptTemplateService.buildCitations(retrievedContext.documents());
+        List<String> availableSourceIds =
+                promptTemplateService.buildAvailableSourceIds(retrievedContext.documents());
 
         sendSseEvent(emitter, "citations", Map.of(
                 "foundInContext", true,
@@ -400,13 +402,17 @@ public class RagService {
                 retrievedContext.boundedConversationContext()));
 
         ChatClient client = resolveChatClient();
+        StringBuilder streamedAnswer = new StringBuilder();
         try {
             Flux<String> tokenStream = client.prompt(prompt).stream().content();
             if (tokenStream == null) {
                 String fallbackAnswer = client.prompt(prompt).call().content();
-                if (fallbackAnswer != null && !fallbackAnswer.isBlank()) {
-                    sendSseEvent(emitter, "token", Map.of("text", fallbackAnswer.trim()));
+                String trimmedFallback = fallbackAnswer == null ? "" : fallbackAnswer.trim();
+                if (!trimmedFallback.isEmpty()) {
+                    sendSseEvent(emitter, "token", Map.of("text", trimmedFallback));
                 }
+                sendSseEvent(emitter, "integrity",
+                        citationIntegrityService.validate(trimmedFallback, availableSourceIds));
                 sendSseEvent(emitter, "done", "[DONE]");
                 emitter.complete();
                 return;
@@ -415,6 +421,7 @@ public class RagService {
             tokenStream.subscribe(
                     token -> {
                         if (token != null && !token.isEmpty()) {
+                            streamedAnswer.append(token);
                             sendSseEvent(emitter, "token", Map.of("text", token));
                         }
                     },
@@ -426,6 +433,10 @@ public class RagService {
                         emitter.completeWithError(error);
                     },
                     () -> {
+                        CitationIntegrity integrity = citationIntegrityService.validate(
+                                streamedAnswer.toString().trim(),
+                                availableSourceIds);
+                        sendSseEvent(emitter, "integrity", integrity);
                         sendSseEvent(emitter, "done", "[DONE]");
                         emitter.complete();
                     }
