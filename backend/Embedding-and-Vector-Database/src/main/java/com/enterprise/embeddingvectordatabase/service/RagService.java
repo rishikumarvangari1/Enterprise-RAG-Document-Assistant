@@ -5,6 +5,7 @@ import com.enterprise.embeddingvectordatabase.monitoring.RetrievalMetrics;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrityService;
 import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
+import com.enterprise.embeddingvectordatabase.rag.RagAnswerConfidenceEvaluator;
 import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.rag.StructuredCitation;
@@ -57,6 +58,7 @@ public class RagService {
     private RagPromptTemplateService promptTemplateService = new RagPromptTemplateService();
     private CitationIntegrityService citationIntegrityService = new CitationIntegrityService();
     private StructuredRagOutputParser structuredOutputParser = new StructuredRagOutputParser();
+    private RagAnswerConfidenceEvaluator confidenceEvaluator = new RagAnswerConfidenceEvaluator();
     private ObjectMapper objectMapper = new ObjectMapper();
     private ChatClient chatClient;
 
@@ -195,6 +197,13 @@ public class RagService {
     void setStructuredOutputParser(StructuredRagOutputParser structuredOutputParser) {
         if (structuredOutputParser != null) {
             this.structuredOutputParser = structuredOutputParser;
+        }
+    }
+
+    @Autowired(required = false)
+    void setConfidenceEvaluator(RagAnswerConfidenceEvaluator confidenceEvaluator) {
+        if (confidenceEvaluator != null) {
+            this.confidenceEvaluator = confidenceEvaluator;
         }
     }
 
@@ -650,7 +659,10 @@ public class RagService {
                     allCitations,
                     payload.citedSourceIds(),
                     integrity.citedSourceIds());
-            double boundedConfidence = clampConfidence(payload.confidenceScore());
+            double boundedConfidence = confidenceEvaluator.evaluate(
+                    payload.confidenceScore(),
+                    payload.foundInContext(),
+                    integrity);
 
             return new StructuredRagResponse(
                     true,
@@ -669,25 +681,19 @@ public class RagService {
         String plainAnswer = rawResponse.trim();
         CitationIntegrity integrity = citationIntegrityService.validate(plainAnswer, availableSourceIds);
         boolean found = !structuredOutputParser.indicatesAbstention(plainAnswer);
+        double fallbackConfidence = confidenceEvaluator.evaluate(0.85, found, integrity);
 
         return new StructuredRagResponse(
                 true,
                 trimmedQuestion,
                 plainAnswer,
                 found,
-                found ? 0.85 : 0.0,
+                fallbackConfidence,
                 retrieved.size(),
                 found ? allCitations : List.of(),
                 integrity,
                 Instant.now()
         );
-    }
-
-    private double clampConfidence(double score) {
-        if (!Double.isFinite(score)) {
-            return 0.0;
-        }
-        return Math.max(0.0, Math.min(1.0, score));
     }
 
     private ChatClient resolveChatClient() {
