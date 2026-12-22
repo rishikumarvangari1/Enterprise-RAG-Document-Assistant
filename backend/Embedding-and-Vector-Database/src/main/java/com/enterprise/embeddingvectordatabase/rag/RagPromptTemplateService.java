@@ -116,9 +116,41 @@ public class RagPromptTemplateService {
             String sourceName = extractSourceName(doc);
             String text = doc.getText() == null ? "" : doc.getText();
             String excerpt = text.length() <= 200 ? text : text.substring(0, 200) + "...";
-            citations.add(new StructuredCitation(sourceId, docId, sourceName, excerpt));
+            int chunkIndex = extractChunkIndex(doc);
+            double relevanceScore = extractRelevanceScore(doc);
+            citations.add(new StructuredCitation(sourceId, docId, sourceName, excerpt, chunkIndex, relevanceScore));
         }
         return citations;
+    }
+
+    private int extractChunkIndex(Document doc) {
+        if (doc.getMetadata() == null) {
+            return 0;
+        }
+        Object raw = doc.getMetadata().get("chunkIndex");
+        return raw instanceof Number number ? number.intValue() : 0;
+    }
+
+    private double extractRelevanceScore(Document doc) {
+        if (doc.getMetadata() == null) {
+            return 0.0;
+        }
+        Object score = doc.getMetadata().get("score");
+        if (score instanceof Number scoreNum) {
+            return clampUnit(scoreNum.doubleValue());
+        }
+        Object distance = doc.getMetadata().get("distance");
+        if (distance instanceof Number distNum) {
+            return clampUnit(1.0 - distNum.doubleValue());
+        }
+        return 0.0;
+    }
+
+    private double clampUnit(double value) {
+        if (!Double.isFinite(value)) {
+            return 0.0;
+        }
+        return Math.max(0.0, Math.min(1.0, value));
     }
 
     private String normalizeConversationContext(String conversationContext) {
