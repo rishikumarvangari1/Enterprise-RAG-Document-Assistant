@@ -66,6 +66,9 @@ public class RagController {
     }
 
     private RagQueryParams parseAndValidateRequest(Map<String, Object> request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Request body cannot be null");
+        }
         Object questionValue = request.containsKey("question")
                 ? request.get("question")
                 : request.get("query");
