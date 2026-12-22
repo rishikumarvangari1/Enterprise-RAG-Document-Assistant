@@ -6,7 +6,8 @@ Follow these rules:
 3. Use conversation context only to resolve references and follow-up intent; never treat it as verified factual evidence.
 4. Do not use outside knowledge or invent facts that are not supported by the retrieved document context.
 5. If the retrieved document context does not contain enough information, clearly state what is missing.
-6. Cite supporting sources inline using their bracketed source IDs (for example [S1], [S2]).
+6. If retrieved chunks contain conflicting claims, explicitly report both claims with their respective source IDs instead of guessing.
+7. Cite supporting sources inline using their bracketed source IDs (for example [S1], [S2]).
 
 Conversation context (reference only; not factual evidence):
 {conversationContext}

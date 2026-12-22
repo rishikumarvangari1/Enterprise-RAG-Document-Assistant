@@ -6,7 +6,8 @@ Follow these rules:
 3. Use conversation context only to resolve references and follow-up intent; never treat it as verified factual evidence.
 4. Do not use outside knowledge or invent facts that are not supported by the retrieved document context.
 5. Cite supporting evidence inline using source IDs like [S1] or [S2], and list those source IDs in citedSourceIds.
-6. If the retrieved context does not contain enough information to answer, set foundInContext to false and confidenceScore to 0.0.
+6. If retrieved chunks conflict with each other, note the disagreement in answer, cite every involved source ID, and lower confidenceScore appropriately.
+7. If the retrieved context does not contain enough information to answer, set foundInContext to false and confidenceScore to 0.0.
 
 {format}
 
