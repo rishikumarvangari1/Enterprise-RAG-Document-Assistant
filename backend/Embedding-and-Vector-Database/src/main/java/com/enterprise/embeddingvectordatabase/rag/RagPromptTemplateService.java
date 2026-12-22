@@ -22,17 +22,31 @@ public class RagPromptTemplateService {
 
     private final Resource qaPromptResource;
     private final Resource structuredPromptResource;
+    private final Resource followupPromptResource;
 
     public RagPromptTemplateService() {
         this(
                 new ClassPathResource("prompts/rag-qa.st"),
-                new ClassPathResource("prompts/rag-structured.st")
+                new ClassPathResource("prompts/rag-structured.st"),
+                new ClassPathResource("prompts/rag-followup.st")
         );
     }
 
     public RagPromptTemplateService(Resource qaPromptResource, Resource structuredPromptResource) {
+        this(
+                qaPromptResource,
+                structuredPromptResource,
+                new ClassPathResource("prompts/rag-followup.st")
+        );
+    }
+
+    public RagPromptTemplateService(
+            Resource qaPromptResource,
+            Resource structuredPromptResource,
+            Resource followupPromptResource) {
         this.qaPromptResource = qaPromptResource;
         this.structuredPromptResource = structuredPromptResource;
+        this.followupPromptResource = followupPromptResource;
     }
 
     public Prompt createQaPrompt(
@@ -40,7 +54,24 @@ public class RagPromptTemplateService {
             String taggedContext,
             String conversationContext) {
 
-        PromptTemplate template = new PromptTemplate(qaPromptResource);
+        return renderContextPrompt(qaPromptResource, question, taggedContext, conversationContext);
+    }
+
+    public Prompt createFollowupPrompt(
+            String question,
+            String taggedContext,
+            String conversationContext) {
+
+        return renderContextPrompt(followupPromptResource, question, taggedContext, conversationContext);
+    }
+
+    private Prompt renderContextPrompt(
+            Resource templateResource,
+            String question,
+            String taggedContext,
+            String conversationContext) {
+
+        PromptTemplate template = new PromptTemplate(templateResource);
         return template.create(Map.of(
                 "conversationContext", normalizeConversationContext(conversationContext),
                 "context", taggedContext,
