@@ -51,4 +51,40 @@ class RagPromptTemplateServiceTest {
         assertTrue(structuredPrompt.getContents().contains("JSON_SCHEMA_INSTRUCTIONS"));
         assertTrue(structuredPrompt.getContents().contains("Earlier chat context"));
     }
+
+    @Test
+    void shouldFilterBlankDocumentsAndExtractChunkMetadataInCitations() {
+        Document blankDoc = new Document("id-blank", "   ", Map.of("source", "empty.pdf"));
+        Document validDoc = new Document(
+                "id-2",
+                "Security audits occur quarterly.",
+                Map.of("documentName", "security.pdf", "chunkIndex", 4, "score", 0.91));
+
+        List<Document> inputs = List.of(blankDoc, validDoc);
+        String tagged = service.formatTaggedContext(inputs, 4000);
+        List<StructuredCitation> citations = service.buildCitations(inputs);
+        List<String> sourceIds = service.buildAvailableSourceIds(inputs);
+
+        assertEquals(List.of("S1"), sourceIds);
+        assertTrue(tagged.startsWith("[S1] (source=security.pdf)"));
+        assertEquals(1, citations.size());
+        assertEquals("S1", citations.get(0).sourceId());
+        assertEquals("security.pdf", citations.get(0).sourceName());
+        assertEquals(4, citations.get(0).chunkIndex());
+        assertEquals(0.91, citations.get(0).relevanceScore());
+    }
+
+    @Test
+    void shouldCreateFollowupPromptWithConversationAndConflictRules() {
+        Prompt followupPrompt = service.createFollowupPrompt(
+                "What about sick leave?",
+                "[S1] (source=hr.pdf)\nSick leave is 10 days.",
+                "User previously asked about annual PTO."
+        );
+
+        String contents = followupPrompt.getContents();
+        assertTrue(contents.contains("What about sick leave?"));
+        assertTrue(contents.contains("User previously asked about annual PTO."));
+        assertTrue(contents.contains("[S1] (source=hr.pdf)"));
+    }
 }
