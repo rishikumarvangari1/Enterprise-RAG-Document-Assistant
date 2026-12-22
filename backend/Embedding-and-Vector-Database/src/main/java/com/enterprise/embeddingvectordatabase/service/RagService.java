@@ -396,10 +396,17 @@ public class RagService {
                 retrievedContext.documents(),
                 MAX_CONTEXT_CHARS);
 
-        Prompt prompt = ensurePromptOptions(promptTemplateService.createQaPrompt(
-                retrievedContext.trimmedQuestion(),
-                taggedContext,
-                retrievedContext.boundedConversationContext()));
+        String conversationContext = retrievedContext.boundedConversationContext();
+        Prompt rawPrompt = (conversationContext != null && !conversationContext.isBlank())
+                ? promptTemplateService.createFollowupPrompt(
+                        retrievedContext.trimmedQuestion(),
+                        taggedContext,
+                        conversationContext)
+                : promptTemplateService.createQaPrompt(
+                        retrievedContext.trimmedQuestion(),
+                        taggedContext,
+                        conversationContext);
+        Prompt prompt = ensurePromptOptions(rawPrompt);
 
         ChatClient client = resolveChatClient();
         StringBuilder streamedAnswer = new StringBuilder();
