@@ -4,6 +4,7 @@ import com.enterprise.embeddingvectordatabase.collection.DocumentCollectionServi
 import com.enterprise.embeddingvectordatabase.monitoring.RetrievalMetrics;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrityService;
+import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
 import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.rag.StructuredCitation;
@@ -28,6 +29,7 @@ import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -307,6 +309,43 @@ public class RagService {
         }
     }
 
+    public StructuredRagResponse askWithExplicitContext(
+            String question,
+            List<ExplicitContextChunk> chunks,
+            String conversationContext) {
+
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException("Question cannot be empty");
+        }
+
+        String trimmedQuestion = question.trim();
+        if (chunks == null || chunks.isEmpty()) {
+            return StructuredRagResponse.noContext(trimmedQuestion);
+        }
+
+        List<Document> explicitDocuments = new ArrayList<>();
+        int index = 0;
+        for (ExplicitContextChunk chunk : chunks) {
+            if (chunk != null && chunk.hasContent()) {
+                explicitDocuments.add(chunk.toDocument(++index));
+                if (explicitDocuments.size() >= MAX_CONTEXT_CHUNKS) {
+                    break;
+                }
+            }
+        }
+
+        if (explicitDocuments.isEmpty()) {
+            return StructuredRagResponse.noContext(trimmedQuestion);
+        }
+
+        return generateStructuredFromDocuments(
+                trimmedQuestion,
+                explicitDocuments,
+                buildBoundedConversationContext(conversationContext),
+                null
+        );
+    }
+
     public SseEmitter streamQuestion(
             String question,
             int topK,
@@ -535,15 +574,28 @@ public class RagService {
             return StructuredRagResponse.noContext(retrievedContext.trimmedQuestion());
         }
 
-        List<Document> retrieved = retrievedContext.documents();
+        return generateStructuredFromDocuments(
+                retrievedContext.trimmedQuestion(),
+                retrievedContext.documents(),
+                retrievedContext.boundedConversationContext(),
+                tracker
+        );
+    }
+
+    private StructuredRagResponse generateStructuredFromDocuments(
+            String trimmedQuestion,
+            List<Document> retrieved,
+            String boundedConversationContext,
+            RetrievalMetrics.Tracker tracker) {
+
         String taggedContext = promptTemplateService.formatTaggedContext(retrieved, MAX_CONTEXT_CHARS);
         List<String> availableSourceIds = promptTemplateService.buildAvailableSourceIds(retrieved);
         List<StructuredCitation> allCitations = promptTemplateService.buildCitations(retrieved);
 
         Prompt structuredPrompt = ensurePromptOptions(promptTemplateService.createStructuredPrompt(
-                retrievedContext.trimmedQuestion(),
+                trimmedQuestion,
                 taggedContext,
-                retrievedContext.boundedConversationContext(),
+                boundedConversationContext,
                 structuredOutputParser.getFormatInstructions()));
 
         ChatClient client = resolveChatClient();
@@ -584,7 +636,7 @@ public class RagService {
 
             return new StructuredRagResponse(
                     true,
-                    retrievedContext.trimmedQuestion(),
+                    trimmedQuestion,
                     answer,
                     payload.foundInContext(),
                     boundedConfidence,
@@ -602,7 +654,7 @@ public class RagService {
 
         return new StructuredRagResponse(
                 true,
-                retrievedContext.trimmedQuestion(),
+                trimmedQuestion,
                 plainAnswer,
                 found,
                 found ? 0.85 : 0.0,
