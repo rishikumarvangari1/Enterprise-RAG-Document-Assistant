@@ -7,6 +7,7 @@ import com.enterprise.embeddingvectordatabase.rag.CitationIntegrityService;
 import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.rag.StructuredCitation;
+import com.enterprise.embeddingvectordatabase.rag.StructuredRagOutputParser;
 import com.enterprise.embeddingvectordatabase.rag.StructuredRagPayload;
 import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,7 +18,6 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -54,6 +54,7 @@ public class RagService {
 
     private RagPromptTemplateService promptTemplateService = new RagPromptTemplateService();
     private CitationIntegrityService citationIntegrityService = new CitationIntegrityService();
+    private StructuredRagOutputParser structuredOutputParser = new StructuredRagOutputParser();
     private ObjectMapper objectMapper = new ObjectMapper();
     private ChatClient chatClient;
 
@@ -185,6 +186,13 @@ public class RagService {
     void setCitationIntegrityService(CitationIntegrityService citationIntegrityService) {
         if (citationIntegrityService != null) {
             this.citationIntegrityService = citationIntegrityService;
+        }
+    }
+
+    @Autowired(required = false)
+    void setStructuredOutputParser(StructuredRagOutputParser structuredOutputParser) {
+        if (structuredOutputParser != null) {
+            this.structuredOutputParser = structuredOutputParser;
         }
     }
 
@@ -532,14 +540,11 @@ public class RagService {
         List<String> availableSourceIds = promptTemplateService.buildAvailableSourceIds(retrieved);
         List<StructuredCitation> allCitations = promptTemplateService.buildCitations(retrieved);
 
-        BeanOutputConverter<StructuredRagPayload> outputConverter =
-                new BeanOutputConverter<>(StructuredRagPayload.class);
-
         Prompt structuredPrompt = ensurePromptOptions(promptTemplateService.createStructuredPrompt(
                 retrievedContext.trimmedQuestion(),
                 taggedContext,
                 retrievedContext.boundedConversationContext(),
-                outputConverter.getFormat()));
+                structuredOutputParser.getFormatInstructions()));
 
         ChatClient client = resolveChatClient();
         String rawResponse;
@@ -567,11 +572,11 @@ public class RagService {
             throw new IllegalStateException("AI chat model returned an empty response");
         }
 
-        StructuredRagPayload payload = tryConvertStructuredPayload(outputConverter, rawResponse);
+        StructuredRagPayload payload = structuredOutputParser.parse(rawResponse);
         if (payload != null && payload.answer() != null && !payload.answer().isBlank()) {
             String answer = payload.answer().trim();
             CitationIntegrity integrity = citationIntegrityService.validate(answer, availableSourceIds);
-            List<StructuredCitation> filteredCitations = filterCitedSources(
+            List<StructuredCitation> filteredCitations = structuredOutputParser.filterCitedSources(
                     allCitations,
                     payload.citedSourceIds(),
                     integrity.citedSourceIds());
@@ -593,8 +598,7 @@ public class RagService {
         // Deterministic fallback if the model returned non-JSON prose directly
         String plainAnswer = rawResponse.trim();
         CitationIntegrity integrity = citationIntegrityService.validate(plainAnswer, availableSourceIds);
-        boolean found = !plainAnswer.toLowerCase().contains("cannot answer")
-                && !plainAnswer.toLowerCase().contains("no relevant document context");
+        boolean found = !structuredOutputParser.indicatesAbstention(plainAnswer);
 
         return new StructuredRagResponse(
                 true,
@@ -607,38 +611,6 @@ public class RagService {
                 integrity,
                 Instant.now()
         );
-    }
-
-    private StructuredRagPayload tryConvertStructuredPayload(
-            BeanOutputConverter<StructuredRagPayload> converter,
-            String rawResponse) {
-
-        try {
-            return converter.convert(rawResponse);
-        } catch (RuntimeException ex) {
-            logger.debug("BeanOutputConverter could not parse raw response as JSON: {}", ex.getMessage());
-            return null;
-        }
-    }
-
-    private List<StructuredCitation> filterCitedSources(
-            List<StructuredCitation> allCitations,
-            List<String> modelCitedIds,
-            List<String> inlineCitedIds) {
-
-        List<String> preferredIds = (modelCitedIds != null && !modelCitedIds.isEmpty())
-                ? modelCitedIds
-                : inlineCitedIds;
-
-        if (preferredIds == null || preferredIds.isEmpty()) {
-            return allCitations;
-        }
-
-        List<StructuredCitation> matched = allCitations.stream()
-                .filter(c -> preferredIds.contains(c.sourceId()))
-                .toList();
-
-        return matched.isEmpty() ? allCitations : matched;
     }
 
     private double clampConfidence(double score) {
