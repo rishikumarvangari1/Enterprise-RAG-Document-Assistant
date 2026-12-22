@@ -63,18 +63,24 @@ public class RagPromptTemplateService {
         ));
     }
 
-    public String formatTaggedContext(List<Document> documents, int maxChars) {
+    public List<Document> filterEvidenceDocuments(List<Document> documents) {
         if (documents == null || documents.isEmpty()) {
+            return List.of();
+        }
+        return documents.stream()
+                .filter(doc -> doc != null && doc.getText() != null && !doc.getText().isBlank())
+                .toList();
+    }
+
+    public String formatTaggedContext(List<Document> documents, int maxChars) {
+        List<Document> evidence = filterEvidenceDocuments(documents);
+        if (evidence.isEmpty()) {
             return "";
         }
 
         StringBuilder builder = new StringBuilder();
-        for (int i = 0; i < documents.size(); i++) {
-            Document doc = documents.get(i);
-            String text = doc.getText();
-            if (text == null || text.isBlank()) {
-                continue;
-            }
+        for (int i = 0; i < evidence.size(); i++) {
+            Document doc = evidence.get(i);
             String sourceId = "S" + (i + 1);
             String sourceName = extractSourceName(doc);
             if (!builder.isEmpty()) {
@@ -82,7 +88,7 @@ public class RagPromptTemplateService {
             }
             builder.append("[").append(sourceId).append("] ")
                     .append("(source=").append(sourceName).append(")\n")
-                    .append(text);
+                    .append(doc.getText());
         }
 
         if (builder.length() > maxChars) {
@@ -92,23 +98,19 @@ public class RagPromptTemplateService {
     }
 
     public List<String> buildAvailableSourceIds(List<Document> documents) {
-        List<String> ids = new ArrayList<>();
-        if (documents == null) {
-            return ids;
-        }
-        for (int i = 0; i < documents.size(); i++) {
+        List<Document> evidence = filterEvidenceDocuments(documents);
+        List<String> ids = new ArrayList<>(evidence.size());
+        for (int i = 0; i < evidence.size(); i++) {
             ids.add("S" + (i + 1));
         }
         return ids;
     }
 
     public List<StructuredCitation> buildCitations(List<Document> documents) {
-        List<StructuredCitation> citations = new ArrayList<>();
-        if (documents == null) {
-            return citations;
-        }
-        for (int i = 0; i < documents.size(); i++) {
-            Document doc = documents.get(i);
+        List<Document> evidence = filterEvidenceDocuments(documents);
+        List<StructuredCitation> citations = new ArrayList<>(evidence.size());
+        for (int i = 0; i < evidence.size(); i++) {
+            Document doc = evidence.get(i);
             String sourceId = "S" + (i + 1);
             String docId = doc.getId() == null ? "" : doc.getId();
             String sourceName = extractSourceName(doc);
