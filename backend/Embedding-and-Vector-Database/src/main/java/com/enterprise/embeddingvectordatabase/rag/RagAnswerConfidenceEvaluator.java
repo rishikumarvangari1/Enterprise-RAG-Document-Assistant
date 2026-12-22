@@ -32,6 +32,7 @@ public class RagAnswerConfidenceEvaluator {
         if (!Double.isFinite(score)) {
             return 0.0;
         }
-        return Math.max(0.0, Math.min(1.0, score));
+        double clamped = Math.max(0.0, Math.min(1.0, score));
+        return Math.round(clamped * 10_000.0) / 10_000.0;
     }
 }

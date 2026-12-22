@@ -201,6 +201,9 @@ public class RagPromptTemplateService {
         if (source == null) {
             source = doc.getMetadata().get("fileName");
         }
+        if (source == null) {
+            source = doc.getMetadata().get("documentName");
+        }
         return source == null ? "unknown" : String.valueOf(source);
     }
 }
