@@ -1,0 +1,139 @@
+package com.enterprise.embeddingvectordatabase.service;
+
+import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.document.Document;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Flux;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class RagStructuredAndStreamingTest {
+
+    @Mock
+    private VectorStoreService vectorStoreService;
+
+    @Mock
+    private ChatModel chatModel;
+
+    private RagService ragService;
+
+    @BeforeEach
+    void setUp() {
+        lenient().when(chatModel.getOptions()).thenReturn(ChatOptions.builder().build());
+        ragService = new RagService(vectorStoreService, chatModel);
+    }
+
+    @Test
+    void askStructured_whenNoDocumentsFound_returnsNoContextResponse() {
+        when(vectorStoreService.searchSimilarText("What is PTO?", 5, 0.0)).thenReturn(List.of());
+
+        StructuredRagResponse response = ragService.askStructured("What is PTO?", 5, 0.0);
+
+        assertTrue(response.success());
+        assertFalse(response.foundInContext());
+        assertEquals(0, response.retrievedDocuments());
+        assertTrue(response.citations().isEmpty());
+        assertEquals("NO_CONTEXT", response.citationIntegrity().status());
+        verifyNoInteractions(chatModel);
+    }
+
+    @Test
+    void askStructured_mapsJsonViaBeanOutputConverterAndValidatesCitations() {
+        Document doc = new Document(
+                "doc-1",
+                "Interns receive 2 medical leave days per month.",
+                Map.of("source", "leave_policy.pdf"));
+
+        when(vectorStoreService.searchSimilarText("How many medical leaves?", 5, 0.0))
+                .thenReturn(List.of(doc));
+
+        String json = """
+                {
+                  "answer": "Interns receive 2 medical leave days per month [S1].",
+                  "citedSourceIds": ["S1"],
+                  "foundInContext": true,
+                  "confidenceScore": 0.94
+                }
+                """;
+        ChatResponse chatResponse = new ChatResponse(List.of(new Generation(new AssistantMessage(json))));
+        when(chatModel.call(any(Prompt.class))).thenReturn(chatResponse);
+
+        StructuredRagResponse response = ragService.askStructured("How many medical leaves?", 5, 0.0);
+
+        assertTrue(response.success());
+        assertTrue(response.foundInContext());
+        assertEquals(0.94, response.confidenceScore());
+        assertEquals(1, response.citations().size());
+        assertEquals("S1", response.citations().get(0).sourceId());
+        assertEquals("leave_policy.pdf", response.citations().get(0).sourceName());
+        assertTrue(response.citationIntegrity().isValid());
+        assertEquals(List.of("S1"), response.citationIntegrity().citedSourceIds());
+    }
+
+    @Test
+    void askStructured_whenModelReturnsPlainText_fallsBackGracefully() {
+        Document doc = new Document(
+                "doc-2",
+                "Core hours are 10 AM to 4 PM IST.",
+                Map.of("source", "handbook.txt"));
+
+        when(vectorStoreService.searchSimilarText("Core hours?", 5, 0.0))
+                .thenReturn(List.of(doc));
+
+        ChatResponse chatResponse = new ChatResponse(List.of(
+                new Generation(new AssistantMessage("Core hours are 10 AM to 4 PM IST [S1]."))));
+        when(chatModel.call(any(Prompt.class))).thenReturn(chatResponse);
+
+        StructuredRagResponse response = ragService.askStructured("Core hours?", 5, 0.0);
+
+        assertTrue(response.success());
+        assertTrue(response.foundInContext());
+        assertEquals("Core hours are 10 AM to 4 PM IST [S1].", response.answer());
+        assertEquals(1, response.citations().size());
+        assertTrue(response.citationIntegrity().isValid());
+    }
+
+    @Test
+    void streamQuestion_streamsTokensUsingChatClientAndReturnsEmitter() {
+        Document doc = new Document(
+                "doc-3",
+                "Spring AI supports RAG pipelines.",
+                Map.of("source", "rag.md"));
+
+        when(vectorStoreService.searchSimilarText("What does Spring AI support?", 5, 0.0))
+                .thenReturn(List.of(doc));
+
+        ChatResponse chunk1 = new ChatResponse(List.of(new Generation(new AssistantMessage("Spring AI "))));
+        ChatResponse chunk2 = new ChatResponse(List.of(new Generation(new AssistantMessage("supports RAG [S1]."))));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk1, chunk2));
+
+        SseEmitter emitter = ragService.streamQuestion(
+                "What does Spring AI support?", 5, 0.0, null, null);
+
+        assertNotNull(emitter);
+        verify(chatModel).stream(any(Prompt.class));
+    }
+}

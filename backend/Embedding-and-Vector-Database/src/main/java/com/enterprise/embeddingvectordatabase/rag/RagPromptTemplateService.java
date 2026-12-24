@@ -1,0 +1,141 @@
+package com.enterprise.embeddingvectordatabase.rag;
+
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.chat.prompt.PromptTemplate;
+import org.springframework.ai.document.Document;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.Resource;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Module 3 PromptTemplate builder for grounded QA and structured RAG outputs.
+ */
+@Component
+public class RagPromptTemplateService {
+
+    private static final String DEFAULT_CONVERSATION_CONTEXT =
+            "No additional conversation context supplied.";
+
+    private final Resource qaPromptResource;
+    private final Resource structuredPromptResource;
+
+    public RagPromptTemplateService() {
+        this(
+                new ClassPathResource("prompts/rag-qa.st"),
+                new ClassPathResource("prompts/rag-structured.st")
+        );
+    }
+
+    public RagPromptTemplateService(Resource qaPromptResource, Resource structuredPromptResource) {
+        this.qaPromptResource = qaPromptResource;
+        this.structuredPromptResource = structuredPromptResource;
+    }
+
+    public Prompt createQaPrompt(
+            String question,
+            String taggedContext,
+            String conversationContext) {
+
+        PromptTemplate template = new PromptTemplate(qaPromptResource);
+        return template.create(Map.of(
+                "conversationContext", normalizeConversationContext(conversationContext),
+                "context", taggedContext,
+                "question", question
+        ));
+    }
+
+    public Prompt createStructuredPrompt(
+            String question,
+            String taggedContext,
+            String conversationContext,
+            String formatInstructions) {
+
+        PromptTemplate template = new PromptTemplate(structuredPromptResource);
+        return template.create(Map.of(
+                "format", formatInstructions,
+                "conversationContext", normalizeConversationContext(conversationContext),
+                "context", taggedContext,
+                "question", question
+        ));
+    }
+
+    public String formatTaggedContext(List<Document> documents, int maxChars) {
+        if (documents == null || documents.isEmpty()) {
+            return "";
+        }
+
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i < documents.size(); i++) {
+            Document doc = documents.get(i);
+            String text = doc.getText();
+            if (text == null || text.isBlank()) {
+                continue;
+            }
+            String sourceId = "S" + (i + 1);
+            String sourceName = extractSourceName(doc);
+            if (!builder.isEmpty()) {
+                builder.append("\n\n---\n\n");
+            }
+            builder.append("[").append(sourceId).append("] ")
+                    .append("(source=").append(sourceName).append(")\n")
+                    .append(text);
+        }
+
+        if (builder.length() > maxChars) {
+            return builder.substring(0, maxChars);
+        }
+        return builder.toString();
+    }
+
+    public List<String> buildAvailableSourceIds(List<Document> documents) {
+        List<String> ids = new ArrayList<>();
+        if (documents == null) {
+            return ids;
+        }
+        for (int i = 0; i < documents.size(); i++) {
+            ids.add("S" + (i + 1));
+        }
+        return ids;
+    }
+
+    public List<StructuredCitation> buildCitations(List<Document> documents) {
+        List<StructuredCitation> citations = new ArrayList<>();
+        if (documents == null) {
+            return citations;
+        }
+        for (int i = 0; i < documents.size(); i++) {
+            Document doc = documents.get(i);
+            String sourceId = "S" + (i + 1);
+            String docId = doc.getId() == null ? "" : doc.getId();
+            String sourceName = extractSourceName(doc);
+            String text = doc.getText() == null ? "" : doc.getText();
+            String excerpt = text.length() <= 200 ? text : text.substring(0, 200) + "...";
+            citations.add(new StructuredCitation(sourceId, docId, sourceName, excerpt));
+        }
+        return citations;
+    }
+
+    private String normalizeConversationContext(String conversationContext) {
+        return (conversationContext == null || conversationContext.isBlank())
+                ? DEFAULT_CONVERSATION_CONTEXT
+                : conversationContext;
+    }
+
+    private String extractSourceName(Document doc) {
+        if (doc.getMetadata() == null) {
+            return "unknown";
+        }
+        Object source = doc.getMetadata().get("source");
+        if (source == null) {
+            source = doc.getMetadata().get("filename");
+        }
+        if (source == null) {
+            source = doc.getMetadata().get("fileName");
+        }
+        return source == null ? "unknown" : String.valueOf(source);
+    }
+}
