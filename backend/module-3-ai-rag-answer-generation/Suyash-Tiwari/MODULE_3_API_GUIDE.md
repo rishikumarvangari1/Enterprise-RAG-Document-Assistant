@@ -58,7 +58,26 @@ curl -X POST http://localhost:8080/api/rag/ask-with-context \
   }'
 ```
 
-### 5. `POST /api/rag/stream`
+### 5. `POST /api/rag/validate-citations`
+Validates inline `[S1]`, `[S2]` source citations against available source IDs without calling an LLM.
+
+```bash
+curl -X POST http://localhost:8080/api/rag/validate-citations \
+  -H "Content-Type: application/json" \
+  -d '{
+    "answer": "Enterprise tier guarantees 99.9% uptime [S1].",
+    "availableSourceIds": ["S1"]
+  }'
+```
+
+### 6. `GET /api/rag/capabilities`
+Returns Module 3 prompt templates, structured output schema details, SSE event sequence, and active safeguards.
+
+```bash
+curl -s http://localhost:8080/api/rag/capabilities
+```
+
+### 7. `POST /api/rag/stream`
 Streams real-time SSE events (`text/event-stream`):
 1. `citations` — Initial retrieved source metadata (`[S1]`, `[S2]`, `chunkIndex`, `relevanceScore`)
 2. `token` — Incremental answer chunks from `ChatClient.prompt(...).stream()`
