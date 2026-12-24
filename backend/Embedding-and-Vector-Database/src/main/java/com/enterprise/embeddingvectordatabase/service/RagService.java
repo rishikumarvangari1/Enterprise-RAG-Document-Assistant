@@ -4,9 +4,14 @@ import com.enterprise.embeddingvectordatabase.collection.DocumentCollectionServi
 import com.enterprise.embeddingvectordatabase.monitoring.RetrievalMetrics;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrityService;
+import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
+import com.enterprise.embeddingvectordatabase.rag.RagAnswerConfidenceEvaluator;
+import com.enterprise.embeddingvectordatabase.rag.RagAnswerGroundingChecker;
+import com.enterprise.embeddingvectordatabase.rag.RagGenerationAudit;
 import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.rag.StructuredCitation;
+import com.enterprise.embeddingvectordatabase.rag.StructuredRagOutputParser;
 import com.enterprise.embeddingvectordatabase.rag.StructuredRagPayload;
 import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,7 +22,6 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +32,7 @@ import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -54,6 +59,9 @@ public class RagService {
 
     private RagPromptTemplateService promptTemplateService = new RagPromptTemplateService();
     private CitationIntegrityService citationIntegrityService = new CitationIntegrityService();
+    private StructuredRagOutputParser structuredOutputParser = new StructuredRagOutputParser();
+    private RagAnswerConfidenceEvaluator confidenceEvaluator = new RagAnswerConfidenceEvaluator();
+    private RagAnswerGroundingChecker groundingChecker = new RagAnswerGroundingChecker();
     private ObjectMapper objectMapper = new ObjectMapper();
     private ChatClient chatClient;
 
@@ -189,6 +197,27 @@ public class RagService {
     }
 
     @Autowired(required = false)
+    void setStructuredOutputParser(StructuredRagOutputParser structuredOutputParser) {
+        if (structuredOutputParser != null) {
+            this.structuredOutputParser = structuredOutputParser;
+        }
+    }
+
+    @Autowired(required = false)
+    void setConfidenceEvaluator(RagAnswerConfidenceEvaluator confidenceEvaluator) {
+        if (confidenceEvaluator != null) {
+            this.confidenceEvaluator = confidenceEvaluator;
+        }
+    }
+
+    @Autowired(required = false)
+    void setGroundingChecker(RagAnswerGroundingChecker groundingChecker) {
+        if (groundingChecker != null) {
+            this.groundingChecker = groundingChecker;
+        }
+    }
+
+    @Autowired(required = false)
     void setObjectMapper(ObjectMapper objectMapper) {
         if (objectMapper != null) {
             this.objectMapper = objectMapper;
@@ -299,6 +328,52 @@ public class RagService {
         }
     }
 
+    public StructuredRagResponse askWithExplicitContext(
+            String question,
+            List<ExplicitContextChunk> chunks,
+            String conversationContext) {
+
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException("Question cannot be empty");
+        }
+
+        String trimmedQuestion = question.trim();
+        if (chunks == null || chunks.isEmpty()) {
+            return StructuredRagResponse.noContext(trimmedQuestion);
+        }
+
+        List<Document> explicitDocuments = new ArrayList<>();
+        int index = 0;
+        for (ExplicitContextChunk chunk : chunks) {
+            if (chunk != null && chunk.hasContent()) {
+                explicitDocuments.add(chunk.toDocument(++index));
+                if (explicitDocuments.size() >= MAX_CONTEXT_CHUNKS) {
+                    break;
+                }
+            }
+        }
+
+        if (explicitDocuments.isEmpty()) {
+            return StructuredRagResponse.noContext(trimmedQuestion);
+        }
+
+        return generateStructuredFromDocuments(
+                trimmedQuestion,
+                explicitDocuments,
+                buildBoundedConversationContext(conversationContext),
+                null
+        );
+    }
+
+    public CitationIntegrity validateCitations(String answer, List<String> availableSourceIds) {
+        if (answer == null || answer.isBlank()) {
+            throw new IllegalArgumentException("Answer text cannot be empty");
+        }
+        return citationIntegrityService.validate(
+                answer,
+                availableSourceIds == null ? List.of() : availableSourceIds);
+    }
+
     public SseEmitter streamQuestion(
             String question,
             int topK,
@@ -337,6 +412,8 @@ public class RagService {
 
         List<StructuredCitation> citations =
                 promptTemplateService.buildCitations(retrievedContext.documents());
+        List<String> availableSourceIds =
+                promptTemplateService.buildAvailableSourceIds(retrievedContext.documents());
 
         sendSseEvent(emitter, "citations", Map.of(
                 "foundInContext", true,
@@ -347,19 +424,30 @@ public class RagService {
                 retrievedContext.documents(),
                 MAX_CONTEXT_CHARS);
 
-        Prompt prompt = ensurePromptOptions(promptTemplateService.createQaPrompt(
-                retrievedContext.trimmedQuestion(),
-                taggedContext,
-                retrievedContext.boundedConversationContext()));
+        String conversationContext = retrievedContext.boundedConversationContext();
+        Prompt rawPrompt = (conversationContext != null && !conversationContext.isBlank())
+                ? promptTemplateService.createFollowupPrompt(
+                        retrievedContext.trimmedQuestion(),
+                        taggedContext,
+                        conversationContext)
+                : promptTemplateService.createQaPrompt(
+                        retrievedContext.trimmedQuestion(),
+                        taggedContext,
+                        conversationContext);
+        Prompt prompt = ensurePromptOptions(rawPrompt);
 
         ChatClient client = resolveChatClient();
+        StringBuilder streamedAnswer = new StringBuilder();
         try {
             Flux<String> tokenStream = client.prompt(prompt).stream().content();
             if (tokenStream == null) {
                 String fallbackAnswer = client.prompt(prompt).call().content();
-                if (fallbackAnswer != null && !fallbackAnswer.isBlank()) {
-                    sendSseEvent(emitter, "token", Map.of("text", fallbackAnswer.trim()));
+                String trimmedFallback = fallbackAnswer == null ? "" : fallbackAnswer.trim();
+                if (!trimmedFallback.isEmpty()) {
+                    sendSseEvent(emitter, "token", Map.of("text", trimmedFallback));
                 }
+                sendSseEvent(emitter, "integrity",
+                        citationIntegrityService.validate(trimmedFallback, availableSourceIds));
                 sendSseEvent(emitter, "done", "[DONE]");
                 emitter.complete();
                 return;
@@ -368,6 +456,7 @@ public class RagService {
             tokenStream.subscribe(
                     token -> {
                         if (token != null && !token.isEmpty()) {
+                            streamedAnswer.append(token);
                             sendSseEvent(emitter, "token", Map.of("text", token));
                         }
                     },
@@ -379,6 +468,16 @@ public class RagService {
                         emitter.completeWithError(error);
                     },
                     () -> {
+                        CitationIntegrity integrity = citationIntegrityService.validate(
+                                streamedAnswer.toString().trim(),
+                                availableSourceIds);
+                        logger.debug("RAG generation audit: {}", RagGenerationAudit.of(
+                                "STREAM",
+                                retrievedContext.documents().size(),
+                                integrity,
+                                1.0,
+                                0L).toLogSummary());
+                        sendSseEvent(emitter, "integrity", integrity);
                         sendSseEvent(emitter, "done", "[DONE]");
                         emitter.complete();
                     }
@@ -527,19 +626,29 @@ public class RagService {
             return StructuredRagResponse.noContext(retrievedContext.trimmedQuestion());
         }
 
-        List<Document> retrieved = retrievedContext.documents();
+        return generateStructuredFromDocuments(
+                retrievedContext.trimmedQuestion(),
+                retrievedContext.documents(),
+                retrievedContext.boundedConversationContext(),
+                tracker
+        );
+    }
+
+    private StructuredRagResponse generateStructuredFromDocuments(
+            String trimmedQuestion,
+            List<Document> retrieved,
+            String boundedConversationContext,
+            RetrievalMetrics.Tracker tracker) {
+
         String taggedContext = promptTemplateService.formatTaggedContext(retrieved, MAX_CONTEXT_CHARS);
         List<String> availableSourceIds = promptTemplateService.buildAvailableSourceIds(retrieved);
         List<StructuredCitation> allCitations = promptTemplateService.buildCitations(retrieved);
 
-        BeanOutputConverter<StructuredRagPayload> outputConverter =
-                new BeanOutputConverter<>(StructuredRagPayload.class);
-
         Prompt structuredPrompt = ensurePromptOptions(promptTemplateService.createStructuredPrompt(
-                retrievedContext.trimmedQuestion(),
+                trimmedQuestion,
                 taggedContext,
-                retrievedContext.boundedConversationContext(),
-                outputConverter.getFormat()));
+                boundedConversationContext,
+                structuredOutputParser.getFormatInstructions()));
 
         ChatClient client = resolveChatClient();
         String rawResponse;
@@ -567,24 +676,34 @@ public class RagService {
             throw new IllegalStateException("AI chat model returned an empty response");
         }
 
-        StructuredRagPayload payload = tryConvertStructuredPayload(outputConverter, rawResponse);
+        StructuredRagPayload payload = structuredOutputParser.parse(rawResponse);
         if (payload != null && payload.answer() != null && !payload.answer().isBlank()) {
             String answer = payload.answer().trim();
+            boolean foundInContext = groundingChecker.resolveFoundInContext(payload.foundInContext(), answer);
             CitationIntegrity integrity = citationIntegrityService.validate(answer, availableSourceIds);
-            List<StructuredCitation> filteredCitations = filterCitedSources(
+            List<StructuredCitation> filteredCitations = structuredOutputParser.filterCitedSources(
                     allCitations,
                     payload.citedSourceIds(),
                     integrity.citedSourceIds());
-            double boundedConfidence = clampConfidence(payload.confidenceScore());
+            double boundedConfidence = confidenceEvaluator.evaluate(
+                    payload.confidenceScore(),
+                    foundInContext,
+                    integrity);
+            logger.debug("RAG generation audit: {}", RagGenerationAudit.of(
+                    "STRUCTURED",
+                    retrieved.size(),
+                    integrity,
+                    boundedConfidence,
+                    System.nanoTime() - chatGenerationStarted).toLogSummary());
 
             return new StructuredRagResponse(
                     true,
-                    retrievedContext.trimmedQuestion(),
+                    trimmedQuestion,
                     answer,
-                    payload.foundInContext(),
+                    foundInContext,
                     boundedConfidence,
                     retrieved.size(),
-                    payload.foundInContext() ? filteredCitations : List.of(),
+                    foundInContext ? filteredCitations : List.of(),
                     integrity,
                     Instant.now()
             );
@@ -593,59 +712,20 @@ public class RagService {
         // Deterministic fallback if the model returned non-JSON prose directly
         String plainAnswer = rawResponse.trim();
         CitationIntegrity integrity = citationIntegrityService.validate(plainAnswer, availableSourceIds);
-        boolean found = !plainAnswer.toLowerCase().contains("cannot answer")
-                && !plainAnswer.toLowerCase().contains("no relevant document context");
+        boolean found = !groundingChecker.isAbstentionAnswer(plainAnswer);
+        double fallbackConfidence = confidenceEvaluator.evaluate(0.85, found, integrity);
 
         return new StructuredRagResponse(
                 true,
-                retrievedContext.trimmedQuestion(),
+                trimmedQuestion,
                 plainAnswer,
                 found,
-                found ? 0.85 : 0.0,
+                fallbackConfidence,
                 retrieved.size(),
                 found ? allCitations : List.of(),
                 integrity,
                 Instant.now()
         );
-    }
-
-    private StructuredRagPayload tryConvertStructuredPayload(
-            BeanOutputConverter<StructuredRagPayload> converter,
-            String rawResponse) {
-
-        try {
-            return converter.convert(rawResponse);
-        } catch (RuntimeException ex) {
-            logger.debug("BeanOutputConverter could not parse raw response as JSON: {}", ex.getMessage());
-            return null;
-        }
-    }
-
-    private List<StructuredCitation> filterCitedSources(
-            List<StructuredCitation> allCitations,
-            List<String> modelCitedIds,
-            List<String> inlineCitedIds) {
-
-        List<String> preferredIds = (modelCitedIds != null && !modelCitedIds.isEmpty())
-                ? modelCitedIds
-                : inlineCitedIds;
-
-        if (preferredIds == null || preferredIds.isEmpty()) {
-            return allCitations;
-        }
-
-        List<StructuredCitation> matched = allCitations.stream()
-                .filter(c -> preferredIds.contains(c.sourceId()))
-                .toList();
-
-        return matched.isEmpty() ? allCitations : matched;
-    }
-
-    private double clampConfidence(double score) {
-        if (!Double.isFinite(score)) {
-            return 0.0;
-        }
-        return Math.max(0.0, Math.min(1.0, score));
     }
 
     private ChatClient resolveChatClient() {

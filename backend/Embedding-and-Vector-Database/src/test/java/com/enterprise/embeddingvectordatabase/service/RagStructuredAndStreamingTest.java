@@ -1,5 +1,6 @@
 package com.enterprise.embeddingvectordatabase.service;
 
+import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
 import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -132,6 +133,83 @@ class RagStructuredAndStreamingTest {
 
         SseEmitter emitter = ragService.streamQuestion(
                 "What does Spring AI support?", 5, 0.0, null, null);
+
+        assertNotNull(emitter);
+        verify(chatModel).stream(any(Prompt.class));
+    }
+
+    @Test
+    void askStructured_parsesMarkdownFencedJsonAndPenalizesUnknownCitation() {
+        Document doc = new Document(
+                "doc-4",
+                "Backups run every night at midnight UTC.",
+                Map.of("source", "ops.pdf"));
+
+        when(vectorStoreService.searchSimilarText("When do backups run?", 5, 0.0))
+                .thenReturn(List.of(doc));
+
+        String fencedJson = """
+                ```json
+                {
+                  "answer": "Backups run nightly at midnight UTC [S9].",
+                  "citedSourceIds": ["S1"],
+                  "foundInContext": true,
+                  "confidenceScore": 0.96
+                }
+                ```
+                """;
+        ChatResponse chatResponse = new ChatResponse(List.of(new Generation(new AssistantMessage(fencedJson))));
+        when(chatModel.call(any(Prompt.class))).thenReturn(chatResponse);
+
+        StructuredRagResponse response = ragService.askStructured("When do backups run?", 5, 0.0);
+
+        assertTrue(response.foundInContext());
+        assertEquals("UNKNOWN_SOURCE", response.citationIntegrity().status());
+        assertTrue(response.confidenceScore() <= 0.55);
+    }
+
+    @Test
+    void askWithExplicitContext_answersWithoutVectorStoreLookup() {
+        String json = """
+                {
+                  "answer": "Deployment freezes begin December 20 [S1].",
+                  "citedSourceIds": ["S1"],
+                  "foundInContext": true,
+                  "confidenceScore": 0.92
+                }
+                """;
+        ChatResponse chatResponse = new ChatResponse(List.of(new Generation(new AssistantMessage(json))));
+        when(chatModel.call(any(Prompt.class))).thenReturn(chatResponse);
+
+        StructuredRagResponse response = ragService.askWithExplicitContext(
+                "When do deployment freezes begin?",
+                List.of(new ExplicitContextChunk("release-calendar.md", 2, "Deployment freezes begin December 20.", 0.95)),
+                null
+        );
+
+        assertTrue(response.success());
+        assertTrue(response.foundInContext());
+        assertEquals(1, response.retrievedDocuments());
+        assertEquals("VALID", response.citationIntegrity().status());
+        assertEquals(2, response.citations().get(0).chunkIndex());
+        verifyNoInteractions(vectorStoreService);
+    }
+
+    @Test
+    void streamQuestion_withConversationContextUsesFollowupPrompt() {
+        Document doc = new Document(
+                "doc-5",
+                "Sick leave does not require approval for 1 day.",
+                Map.of("source", "leave.pdf"));
+
+        when(vectorStoreService.searchSimilarText(any(), any(Integer.class), any(Double.class)))
+                .thenReturn(List.of(doc));
+
+        ChatResponse chunk = new ChatResponse(List.of(new Generation(new AssistantMessage("1 day [S1]."))));
+        when(chatModel.stream(any(Prompt.class))).thenReturn(Flux.just(chunk));
+
+        SseEmitter emitter = ragService.streamQuestion(
+                "Does it need manager approval?", 5, 0.0, null, "Discussing sick leave rules");
 
         assertNotNull(emitter);
         verify(chatModel).stream(any(Prompt.class));

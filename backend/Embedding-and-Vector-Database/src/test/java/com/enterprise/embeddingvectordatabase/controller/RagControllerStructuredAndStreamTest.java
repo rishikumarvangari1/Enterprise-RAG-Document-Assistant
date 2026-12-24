@@ -1,6 +1,7 @@
 package com.enterprise.embeddingvectordatabase.controller;
 
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
+import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
 import com.enterprise.embeddingvectordatabase.rag.StructuredCitation;
 import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
 import com.enterprise.embeddingvectordatabase.service.RagService;
@@ -78,5 +79,58 @@ class RagControllerStructuredAndStreamTest {
     void askStructured_rejectsInvalidSimilarityThreshold() {
         assertThrows(IllegalArgumentException.class,
                 () -> ragController.askStructured(Map.of("question", "Hi", "similarityThreshold", 1.5)));
+    }
+
+    @Test
+    void askStructured_rejectsNullRequestBody() {
+        assertThrows(IllegalArgumentException.class, () -> ragController.askStructured(null));
+    }
+
+    @Test
+    void health_returnsModuleThreeMetadata() {
+        Map<String, Object> status = ragController.health();
+        assertEquals("module-3-ai-rag-answer-generation", status.get("module"));
+        assertEquals("UP", status.get("status"));
+    }
+
+    @Test
+    void askWithContext_parsesExplicitChunksAndDelegates() {
+        StructuredRagResponse expected = new StructuredRagResponse(
+                true,
+                "What is the SLA?",
+                "99.9% uptime [S1].",
+                true,
+                0.93,
+                1,
+                List.of(new StructuredCitation("S1", "1", "sla.pdf", "99.9% uptime", 0, 0.99)),
+                new CitationIntegrity("VALID", 1, List.of("S1"), List.of(), List.of()),
+                Instant.now()
+        );
+        List<ExplicitContextChunk> expectedChunks = List.of(
+                new ExplicitContextChunk("sla.pdf", 0, "99.9% uptime guaranteed.", 0.99));
+        when(ragService.askWithExplicitContext("What is the SLA?", expectedChunks, null))
+                .thenReturn(expected);
+
+        StructuredRagResponse actual = ragController.askWithContext(Map.of(
+                "question", "What is the SLA?",
+                "contextChunks", List.of(Map.of(
+                        "documentName", "sla.pdf",
+                        "chunkIndex", 0,
+                        "content", "99.9% uptime guaranteed.",
+                        "similarityScore", 0.99
+                ))
+        ));
+
+        assertEquals(expected, actual);
+        verify(ragService).askWithExplicitContext("What is the SLA?", expectedChunks, null);
+    }
+
+    @Test
+    void askWithContext_rejectsNonListContextChunks() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ragController.askWithContext(Map.of(
+                        "question", "What is the SLA?",
+                        "contextChunks", "invalid-type"
+                )));
     }
 }
