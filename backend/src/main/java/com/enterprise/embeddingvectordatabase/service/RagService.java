@@ -1,10 +1,18 @@
 package com.enterprise.embeddingvectordatabase.service;
 
 import com.enterprise.embeddingvectordatabase.collection.DocumentCollectionService;
-import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
-import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrityService;
+import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
+import com.enterprise.embeddingvectordatabase.rag.RagAnswerConfidenceEvaluator;
+import com.enterprise.embeddingvectordatabase.rag.RagAnswerGroundingChecker;
+import com.enterprise.embeddingvectordatabase.rag.RagGenerationAudit;
+import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
+import com.enterprise.embeddingvectordatabase.rag.RagResponse;
+import com.enterprise.embeddingvectordatabase.rag.StructuredCitation;
+import com.enterprise.embeddingvectordatabase.rag.StructuredRagOutputParser;
+import com.enterprise.embeddingvectordatabase.rag.StructuredRagPayload;
+import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
 import com.enterprise.embeddingvectordatabase.monitoring.RetrievalMetrics;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,6 +26,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.document.Document;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +54,9 @@ public class RagService {
     private RetrievalMetrics retrievalMetrics;
     private CitationIntegrityService citationIntegrityService = new CitationIntegrityService();
     private RagPromptTemplateService promptTemplateService = new RagPromptTemplateService();
+    private StructuredRagOutputParser structuredOutputParser = new StructuredRagOutputParser();
+    private RagAnswerConfidenceEvaluator confidenceEvaluator = new RagAnswerConfidenceEvaluator();
+    private RagAnswerGroundingChecker groundingChecker = new RagAnswerGroundingChecker();
     private ChatClient chatClient;
 
     @Value("${app.retrieval.semantic-deduplication.enabled:true}")
@@ -202,6 +214,27 @@ public class RagService {
         }
     }
 
+    @Autowired(required = false)
+    void setStructuredOutputParser(StructuredRagOutputParser structuredOutputParser) {
+        if (structuredOutputParser != null) {
+            this.structuredOutputParser = structuredOutputParser;
+        }
+    }
+
+    @Autowired(required = false)
+    void setConfidenceEvaluator(RagAnswerConfidenceEvaluator confidenceEvaluator) {
+        if (confidenceEvaluator != null) {
+            this.confidenceEvaluator = confidenceEvaluator;
+        }
+    }
+
+    @Autowired(required = false)
+    void setGroundingChecker(RagAnswerGroundingChecker groundingChecker) {
+        if (groundingChecker != null) {
+            this.groundingChecker = groundingChecker;
+        }
+    }
+
     public RagResponse askQuestion(
             String question,
             int topK,
@@ -253,6 +286,218 @@ public class RagService {
             }
             throw exception;
         }
+    }
+
+    public StructuredRagResponse askStructured(
+            String question,
+            int topK,
+            double similarityThreshold) {
+
+        return askStructured(question, topK, similarityThreshold, null, null);
+    }
+
+    public StructuredRagResponse askStructured(
+            String question,
+            int topK,
+            double similarityThreshold,
+            Long collectionId,
+            String conversationContext) {
+
+        RetrievalMetrics.Tracker tracker =
+                retrievalMetrics == null
+                        ? null
+                        : retrievalMetrics.startRequest();
+
+        try {
+            StructuredRagResponse response = executeStructuredQuestion(
+                    question,
+                    topK,
+                    similarityThreshold,
+                    collectionId,
+                    conversationContext,
+                    tracker
+            );
+
+            if (tracker != null) {
+                tracker.complete(true);
+            }
+
+            return response;
+
+        } catch (RuntimeException exception) {
+            if (tracker != null) {
+                tracker.complete(false);
+            }
+            throw exception;
+        }
+    }
+
+    public StructuredRagResponse askWithExplicitContext(
+            String question,
+            List<ExplicitContextChunk> chunks,
+            String conversationContext) {
+
+        if (question == null || question.isBlank()) {
+            throw new IllegalArgumentException("Question cannot be empty");
+        }
+
+        String trimmedQuestion = question.trim();
+        if (chunks == null || chunks.isEmpty()) {
+            return StructuredRagResponse.noContext(trimmedQuestion);
+        }
+
+        List<Document> explicitDocuments = new ArrayList<>();
+        int index = 0;
+        for (ExplicitContextChunk chunk : chunks) {
+            if (chunk != null && chunk.hasContent()) {
+                explicitDocuments.add(chunk.toDocument(++index));
+                if (explicitDocuments.size() >= MAX_CONTEXT_CHUNKS) {
+                    break;
+                }
+            }
+        }
+
+        if (explicitDocuments.isEmpty()) {
+            return StructuredRagResponse.noContext(trimmedQuestion);
+        }
+
+        return generateStructuredFromDocuments(
+                trimmedQuestion,
+                explicitDocuments,
+                buildBoundedConversationContext(conversationContext),
+                null
+        );
+    }
+
+    public CitationIntegrity validateCitations(String answer, List<String> availableSourceIds) {
+        if (answer == null || answer.isBlank()) {
+            throw new IllegalArgumentException("Answer text cannot be empty");
+        }
+        return citationIntegrityService.validate(
+                answer,
+                availableSourceIds == null ? List.of() : availableSourceIds);
+    }
+
+    private StructuredRagResponse executeStructuredQuestion(
+            String question,
+            int topK,
+            double similarityThreshold,
+            Long collectionId,
+            String conversationContext,
+            RetrievalMetrics.Tracker tracker) {
+
+        RetrievedContext retrievedContext = retrieveContextDocuments(
+                question,
+                topK,
+                similarityThreshold,
+                collectionId,
+                conversationContext,
+                tracker
+        );
+
+        if (!retrievedContext.hasEvidence()) {
+            return StructuredRagResponse.noContext(retrievedContext.trimmedQuestion());
+        }
+
+        return generateStructuredFromDocuments(
+                retrievedContext.trimmedQuestion(),
+                retrievedContext.documents(),
+                retrievedContext.boundedConversationContext(),
+                tracker
+        );
+    }
+
+    private StructuredRagResponse generateStructuredFromDocuments(
+            String trimmedQuestion,
+            List<Document> retrieved,
+            String boundedConversationContext,
+            RetrievalMetrics.Tracker tracker) {
+
+        String taggedContext = promptTemplateService.formatTaggedContext(retrieved, MAX_CONTEXT_CHARS);
+        List<String> availableSourceIds = promptTemplateService.buildAvailableSourceIds(retrieved);
+        List<StructuredCitation> allCitations = promptTemplateService.buildCitations(retrieved);
+
+        Prompt structuredPrompt = ensurePromptOptions(promptTemplateService.createStructuredPrompt(
+                trimmedQuestion,
+                taggedContext,
+                boundedConversationContext,
+                structuredOutputParser.getFormatInstructions()));
+
+        ChatClient client = resolveChatClient();
+        String rawResponse;
+
+        long chatGenerationStarted = System.nanoTime();
+        try {
+            rawResponse = client.prompt(structuredPrompt).call().content();
+        } catch (RuntimeException exception) {
+            logger.error(
+                    "Structured RAG chat completion failed (exceptionType={})",
+                    exception.getClass().getSimpleName());
+            throw new IllegalStateException("AI chat completion failed", exception);
+        } finally {
+            if (tracker != null) {
+                tracker.recordStage(
+                        "chatGeneration",
+                        System.nanoTime() - chatGenerationStarted,
+                        retrieved.size(),
+                        0
+                );
+            }
+        }
+
+        if (rawResponse == null || rawResponse.isBlank()) {
+            throw new IllegalStateException("AI chat model returned an empty response");
+        }
+
+        StructuredRagPayload payload = structuredOutputParser.parse(rawResponse);
+        if (payload != null && payload.answer() != null && !payload.answer().isBlank()) {
+            String answer = payload.answer().trim();
+            boolean foundInContext = groundingChecker.resolveFoundInContext(payload.foundInContext(), answer);
+            CitationIntegrity integrity = citationIntegrityService.validate(answer, availableSourceIds);
+            List<StructuredCitation> filteredCitations = structuredOutputParser.filterCitedSources(
+                    allCitations,
+                    payload.citedSourceIds(),
+                    integrity.citedSourceIds());
+            double boundedConfidence = confidenceEvaluator.evaluate(
+                    payload.confidenceScore(),
+                    foundInContext,
+                    integrity);
+            logger.debug("RAG generation audit: {}", RagGenerationAudit.of(
+                    "STRUCTURED",
+                    retrieved.size(),
+                    integrity,
+                    boundedConfidence,
+                    System.nanoTime() - chatGenerationStarted).toLogSummary());
+
+            return new StructuredRagResponse(
+                    true,
+                    trimmedQuestion,
+                    answer,
+                    foundInContext,
+                    boundedConfidence,
+                    retrieved.size(),
+                    foundInContext ? filteredCitations : List.of(),
+                    integrity,
+                    Instant.now()
+            );
+        }
+
+        String plainAnswer = rawResponse.trim();
+        CitationIntegrity integrity = citationIntegrityService.validate(plainAnswer, availableSourceIds);
+        boolean found = !groundingChecker.isAbstentionAnswer(plainAnswer);
+        double fallbackConfidence = confidenceEvaluator.evaluate(0.85, found, integrity);
+
+        return new StructuredRagResponse(
+                true,
+                trimmedQuestion,
+                plainAnswer,
+                found,
+                fallbackConfidence,
+                retrieved.size(),
+                found ? allCitations : List.of(),
+                integrity,
+                Instant.now()
+        );
     }
 
     private RagResponse executeQuestion(
