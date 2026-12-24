@@ -111,4 +111,38 @@ class VectorIntegrityServiceTest {
                 () -> new VectorIntegrityService(jdbcTemplate, 0)
         );
     }
+
+    @Test
+    void shouldReportDegradedForSingleIntegrityFailureTypeAndFallbackNonNumericCounts() {
+        mockExistingTable();
+
+        when(jdbcTemplate.queryForMap(anyString(), eq(768)))
+                .thenReturn(Map.of(
+                        "total_vectors", 5L,
+                        "null_embeddings", 0L,
+                        "dimension_mismatches", 1L,
+                        "zero_magnitude_vectors", 0L
+                ));
+        assertEquals("DEGRADED", service.validateIntegrity().status());
+
+        when(jdbcTemplate.queryForMap(anyString(), eq(768)))
+                .thenReturn(Map.of(
+                        "total_vectors", 5L,
+                        "null_embeddings", 0L,
+                        "dimension_mismatches", 0L,
+                        "zero_magnitude_vectors", 1L
+                ));
+        assertEquals("DEGRADED", service.validateIntegrity().status());
+
+        when(jdbcTemplate.queryForMap(anyString(), eq(768)))
+                .thenReturn(Map.of(
+                        "total_vectors", "not-a-number",
+                        "null_embeddings", 0L,
+                        "dimension_mismatches", 0L,
+                        "zero_magnitude_vectors", 0L
+                ));
+        VectorIntegrityResponse fallback = service.validateIntegrity();
+        assertEquals("DEGRADED", fallback.status());
+        assertEquals(0L, fallback.totalVectors());
+    }
 }

@@ -80,6 +80,17 @@ public class VectorIntegrityService {
                     configuredDimensions
             );
 
+            if (!hasValidCounts(result)) {
+                return createResponse(
+                        "DEGRADED",
+                        0L,
+                        0L,
+                        0L,
+                        0L,
+                        "Vector integrity data contains missing or invalid counts."
+                );
+            }
+
             long totalVectors = getCount(result, "total_vectors");
             long nullEmbeddings = getCount(result, "null_embeddings");
             long dimensionMismatches =
@@ -125,12 +136,29 @@ public class VectorIntegrityService {
         }
     }
 
-    private long getCount(Map<String, Object> result, String key) {
-        Object value = result.get(key);
+    private boolean hasValidCounts(Map<String, Object> result) {
+        String[] keys = {
+                "total_vectors",
+                "null_embeddings",
+                "dimension_mismatches",
+                "zero_magnitude_vectors"
+        };
 
-        return value instanceof Number number
-                ? number.longValue()
-                : 0L;
+        for (String key : keys) {
+            Object value = result.get(key);
+
+            if (!(value instanceof Number number)
+                    || number.longValue() < 0
+                    || number.doubleValue() != number.longValue()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private long getCount(Map<String, Object> result, String key) {
+        return ((Number) result.get(key)).longValue();
     }
 
     private VectorIntegrityResponse createResponse(

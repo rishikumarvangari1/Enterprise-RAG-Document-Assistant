@@ -438,6 +438,18 @@ class EmbeddingServiceTest {
         );
     }
 
+    @Test
+    void shouldRejectNullInputDirectlyDuringPreprocessing() {
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ReflectionTestUtils.invokeMethod(
+                        embeddingService,
+                        "preprocessText",
+                        (String) null
+                )
+        );
+    }
+
     // =========================================================
     // FEATURE 6: EMBEDDING CACHING
     // =========================================================
@@ -530,6 +542,97 @@ class EmbeddingServiceTest {
                 .call(any(EmbeddingRequest.class));
     }
 
+    @Test
+    void shouldGenerateFreshEmbeddingWhenModelVersionChanges() {
+        String text = "Model version cache isolation";
+
+        when(embeddingModel.embed(text))
+                .thenReturn(
+                        new float[]{0.1f, 0.2f},
+                        new float[]{0.3f, 0.4f}
+                );
+
+        float[] first = embeddingService.generateEmbedding(text);
+
+        ReflectionTestUtils.setField(
+                embeddingService, "modelVersion", "2"
+        );
+
+        float[] second = embeddingService.generateEmbedding(text);
+
+        assertArrayEquals(new float[]{0.1f, 0.2f}, first);
+        assertArrayEquals(new float[]{0.3f, 0.4f}, second);
+        verify(embeddingModel, times(2)).embed(text);
+    }
+
+    @Test
+    void shouldGenerateFreshEmbeddingWhenProviderChanges() {
+        String text = "Provider cache isolation";
+
+        when(embeddingModel.embed(text))
+                .thenReturn(
+                        new float[]{0.1f, 0.2f},
+                        new float[]{0.3f, 0.4f}
+                );
+
+        float[] first = embeddingService.generateEmbedding(text);
+
+        ReflectionTestUtils.setField(
+                embeddingService, "embeddingProvider", "another-provider"
+        );
+
+        float[] second = embeddingService.generateEmbedding(text);
+
+        assertArrayEquals(new float[]{0.1f, 0.2f}, first);
+        assertArrayEquals(new float[]{0.3f, 0.4f}, second);
+        verify(embeddingModel, times(2)).embed(text);
+    }
+
+    @Test
+    void shouldGenerateFreshEmbeddingWhenDimensionsChange() {
+        String text = "Dimension cache isolation";
+
+        when(embeddingModel.embed(text))
+                .thenReturn(
+                        new float[]{0.1f, 0.2f},
+                        new float[]{0.1f, 0.2f, 0.3f}
+                );
+
+        float[] first = embeddingService.generateEmbedding(text);
+
+        ReflectionTestUtils.setField(
+                embeddingService, "expectedDimensions", 3
+        );
+
+        float[] second = embeddingService.generateEmbedding(text);
+
+        assertArrayEquals(new float[]{0.1f, 0.2f}, first);
+        assertArrayEquals(new float[]{0.1f, 0.2f, 0.3f}, second);
+        verify(embeddingModel, times(2)).embed(text);
+    }
+
+    @Test
+    void shouldGenerateFreshEmbeddingWhenNormalizationChanges() {
+        String text = "Normalization cache isolation";
+
+        when(embeddingModel.embed(text))
+                .thenReturn(
+                        new float[]{3.0f, 4.0f},
+                        new float[]{3.0f, 4.0f}
+                );
+
+        float[] first = embeddingService.generateEmbedding(text);
+
+        ReflectionTestUtils.setField(
+                embeddingService, "normalizationEnabled", true
+        );
+
+        float[] second = embeddingService.generateEmbedding(text);
+
+        assertArrayEquals(new float[]{3.0f, 4.0f}, first);
+        assertArrayEquals(new float[]{0.6f, 0.8f}, second, 0.0001f);
+        verify(embeddingModel, times(2)).embed(text);
+    }
     // =========================================================
     // FEATURE 7: EMBEDDING NORMALIZATION
     // =========================================================
@@ -1022,5 +1125,294 @@ class EmbeddingServiceTest {
                 elapsedNanos / 1_000_000.0,
                 averageCacheHitMicros
         );
+    }
+
+    // =========================================================
+    // ADDITIONAL COVERAGE: EXCEPTION HANDLING AND CACHE EDGES
+    // =========================================================
+
+    @Test
+    void shouldRethrowIllegalArgumentExceptionFromDefaultModel() {
+        when(embeddingModel.embed("Illegal argument test"))
+                .thenThrow(new IllegalArgumentException("Invalid input"));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingService.generateEmbedding("Illegal argument test")
+        );
+
+        assertEquals(1, embeddingMetrics.getFailedRequests());
+    }
+
+    @Test
+    void shouldRethrowIllegalArgumentExceptionFromSelectedModel() {
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenThrow(new IllegalArgumentException("Invalid model request"));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingService.generateEmbedding(
+                        "Selected illegal argument test",
+                        "all-minilm"
+                )
+        );
+
+        assertEquals(1, embeddingMetrics.getFailedRequests());
+    }
+
+    @Test
+    void shouldRejectSelectedModelResponseWithNullResults() {
+        EmbeddingResponse response = mock(EmbeddingResponse.class);
+
+        when(response.getResults()).thenReturn(null);
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(response);
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding(
+                        "Null results test",
+                        "all-minilm"
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectSelectedModelResponseWithEmptyResults() {
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(mockResponse());
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding(
+                        "Empty results test",
+                        "all-minilm"
+                )
+        );
+    }
+
+    @Test
+    void shouldReuseCachedEmbeddingForSelectedModel() {
+        String text = "Selected model cache hit";
+        float[] expected = {0.3f, 0.4f};
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(mockResponse(expected));
+
+        float[] first = embeddingService.generateEmbedding(
+                text,
+                "all-minilm"
+        );
+
+        float[] second = embeddingService.generateEmbedding(
+                text,
+                "all-minilm"
+        );
+
+        assertArrayEquals(expected, first);
+        assertArrayEquals(expected, second);
+
+        verify(embeddingModel, times(1))
+                .call(any(EmbeddingRequest.class));
+
+        assertEquals(1, embeddingMetrics.getCacheHits());
+    }
+
+    @Test
+    void shouldNotCacheEmbeddingsWhenCachingIsDisabled() {
+        String text = "Cache disabled test";
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "cacheEnabled",
+                false
+        );
+
+        when(embeddingModel.embed(text))
+                .thenReturn(
+                        new float[]{0.1f, 0.2f},
+                        new float[]{0.3f, 0.4f}
+                );
+
+        embeddingService.generateEmbedding(text);
+        embeddingService.generateEmbedding(text);
+
+        verify(embeddingModel, times(2)).embed(text);
+    }
+
+    @Test
+    void shouldNotCacheEmbeddingsWhenMaximumCacheSizeIsZero() {
+        String text = "Zero cache capacity test";
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "cacheMaxSize",
+                0
+        );
+
+        when(embeddingModel.embed(text))
+                .thenReturn(
+                        new float[]{0.1f, 0.2f},
+                        new float[]{0.3f, 0.4f}
+                );
+
+        embeddingService.generateEmbedding(text);
+        embeddingService.generateEmbedding(text);
+
+        verify(embeddingModel, times(2)).embed(text);
+    }
+
+    @Test
+    void shouldEvictOldestEmbeddingWhenCacheExceedsMaximumSize() {
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "cacheMaxSize",
+                1
+        );
+
+        when(embeddingModel.embed("Eviction first"))
+                .thenReturn(
+                        new float[]{0.1f, 0.2f},
+                        new float[]{0.5f, 0.6f}
+                );
+
+        when(embeddingModel.embed("Eviction second"))
+                .thenReturn(new float[]{0.3f, 0.4f});
+
+        embeddingService.generateEmbedding("Eviction first");
+        embeddingService.generateEmbedding("Eviction second");
+        embeddingService.generateEmbedding("Eviction first");
+
+        verify(embeddingModel, times(2)).embed("Eviction first");
+        verify(embeddingModel, times(1)).embed("Eviction second");
+    }
+
+    @Test
+    void shouldRethrowIllegalArgumentExceptionFromDefaultBatchModel() {
+        List<String> texts = List.of("Batch illegal argument test");
+
+        when(embeddingModel.embed(texts))
+                .thenThrow(new IllegalArgumentException("Invalid batch"));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingService.generateEmbeddings(texts)
+        );
+    }
+
+    @Test
+    void shouldRethrowIllegalArgumentExceptionFromSelectedBatchModel() {
+        List<String> texts = List.of("Selected batch illegal argument");
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenThrow(new IllegalArgumentException("Invalid selected batch"));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> embeddingService.generateEmbeddings(
+                        texts,
+                        "all-minilm"
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectNegativeNormalizedMagnitudeTolerance() {
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizationEnabled",
+                true
+        );
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizedMagnitudeTolerance",
+                -0.001
+        );
+
+        when(embeddingModel.embed("Negative tolerance test"))
+                .thenReturn(new float[]{3.0f, 4.0f});
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding(
+                        "Negative tolerance test"
+                )
+        );
+    }
+
+    @Test
+    void shouldRejectNonFiniteNormalizedMagnitudeTolerance() {
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizationEnabled",
+                true
+        );
+
+        ReflectionTestUtils.setField(
+                embeddingService,
+                "normalizedMagnitudeTolerance",
+                Double.NaN
+        );
+
+        when(embeddingModel.embed("NaN tolerance test"))
+                .thenReturn(new float[]{3.0f, 4.0f});
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> embeddingService.generateEmbedding(
+                        "NaN tolerance test"
+                )
+        );
+    }
+
+    @Test
+    void shouldDelegateSelectedBatchWhenModelMatchesDefaultAndRejectInvalidModelResponses() {
+        List<String> texts = List.of("One", "Two");
+        when(embeddingModel.embed(texts)).thenReturn(List.of(
+                new float[]{1.0f, 0.0f},
+                new float[]{0.0f, 1.0f}
+        ));
+
+        List<float[]> result = embeddingService.generateEmbeddings(texts, "nomic-embed-text");
+        assertEquals(2, result.size());
+        verify(embeddingModel, times(1)).embed(texts);
+
+        when(embeddingModel.call(any(EmbeddingRequest.class))).thenReturn(null);
+        assertThrows(IllegalStateException.class,
+                () -> embeddingService.generateEmbeddings(List.of("Three"), "all-minilm"));
+
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(new EmbeddingResponse(List.of()));
+        assertThrows(IllegalStateException.class,
+                () -> embeddingService.generateEmbeddings(List.of("Four"), "all-minilm"));
+
+        ReflectionTestUtils.setField(embeddingService, "defaultModel", null);
+        ReflectionTestUtils.setField(embeddingService, "allowedModelsCsv", null);
+        assertThrows(IllegalStateException.class,
+                () -> embeddingService.generateEmbedding("Text", ""));
+
+        ReflectionTestUtils.setField(embeddingService, "defaultModel", "nomic-embed-text");
+        ReflectionTestUtils.setField(embeddingService, "minimumEmbeddingMagnitude", 0.0);
+        when(embeddingModel.embed("Min mag")).thenReturn(new float[]{1.0f, 0.0f});
+        assertThrows(IllegalStateException.class,
+                () -> embeddingService.generateEmbedding("Min mag"));
+
+        ReflectionTestUtils.setField(embeddingService, "minimumEmbeddingMagnitude", 1.0E-12);
+        ReflectionTestUtils.setField(embeddingService, "allowedModelsCsv", "nomic-embed-text,all-minilm");
+        EmbeddingResponse nullResultsResponse = mock(EmbeddingResponse.class);
+        when(nullResultsResponse.getResults()).thenReturn(null);
+        when(embeddingModel.call(any(EmbeddingRequest.class))).thenReturn(nullResultsResponse);
+        assertThrows(IllegalStateException.class,
+                () -> embeddingService.generateEmbeddings(List.of("Null results"), "all-minilm"));
+
+        ReflectionTestUtils.setField(embeddingService, "allowedModelsCsv", "nomic-embed-text, , all-minilm");
+        when(embeddingModel.call(any(EmbeddingRequest.class)))
+                .thenReturn(mockResponse(new float[]{1.0f, 0.0f}));
+        assertNotNull(embeddingService.generateEmbedding("With blank entry", "all-minilm"));
+
+        ReflectionTestUtils.setField(embeddingService, "allowedModelsCsv", null);
+        assertThrows(IllegalArgumentException.class,
+                () -> embeddingService.generateEmbedding("Disallowed", "all-minilm"));
     }
 }

@@ -4,6 +4,7 @@ package com.enterprise.embeddingvectordatabase.controller;
 import com.enterprise.embeddingvectordatabase.collection.DocumentCollectionService;
 import com.enterprise.embeddingvectordatabase.service.EmbeddingService;
 import com.enterprise.embeddingvectordatabase.service.VectorStoreService;
+import com.enterprise.embeddingvectordatabase.service.VectorSimilarityService;
 import com.enterprise.embeddingvectordatabase.service.HybridSearchService;
 
 import org.springframework.ai.document.Document;
@@ -22,34 +23,48 @@ public class EmbeddingController {
     private final VectorStoreService vectorStoreService;
     private final DocumentCollectionService collectionService;
     private final HybridSearchService hybridSearchService;
+    private final VectorSimilarityService similarityService;
 
     @org.springframework.beans.factory.annotation.Autowired
     public EmbeddingController(
             EmbeddingService embeddingService,
             VectorStoreService vectorStoreService,
             DocumentCollectionService collectionService,
-            HybridSearchService hybridSearchService) {
+            HybridSearchService hybridSearchService,
+            VectorSimilarityService similarityService) {
 
         this.embeddingService = embeddingService;
         this.vectorStoreService = vectorStoreService;
         this.collectionService = collectionService;
         this.hybridSearchService = hybridSearchService;
+        this.similarityService = similarityService == null
+                ? new VectorSimilarityService()
+                : similarityService;
     }
 
-    // Backward-compatible constructor for existing unit tests.
+    // Backward-compatible constructors for existing unit tests.
+    public EmbeddingController(
+            EmbeddingService embeddingService,
+            VectorStoreService vectorStoreService,
+            DocumentCollectionService collectionService,
+            HybridSearchService hybridSearchService) {
+
+        this(embeddingService, vectorStoreService, collectionService, hybridSearchService, new VectorSimilarityService());
+    }
+
     public EmbeddingController(
             EmbeddingService embeddingService,
             VectorStoreService vectorStoreService,
             DocumentCollectionService collectionService) {
 
-        this(embeddingService, vectorStoreService, collectionService, null);
+        this(embeddingService, vectorStoreService, collectionService, null, new VectorSimilarityService());
     }
 
     public EmbeddingController(
             EmbeddingService embeddingService,
             VectorStoreService vectorStoreService) {
 
-        this(embeddingService, vectorStoreService, null, null);
+        this(embeddingService, vectorStoreService, null, null, new VectorSimilarityService());
     }
     // Generate embedding using the default or selected model
     @PostMapping("/generate")
@@ -82,6 +97,197 @@ public class EmbeddingController {
             response.put("model", model.trim());
         }
 
+        return response;
+    }
+
+    // Generate batch embeddings using the default or selected model
+    @PostMapping("/batch")
+    public Map<String, Object> generateBatchEmbeddings(
+            @RequestBody Map<String, Object> request) {
+
+        validateRequest(request);
+
+        Object textsValue = request.get("texts");
+        if (!(textsValue instanceof List<?> rawTexts) || rawTexts.isEmpty()) {
+            throw new IllegalArgumentException("texts must be a non-empty list of strings");
+        }
+
+        List<String> texts = new ArrayList<>(rawTexts.size());
+        for (Object item : rawTexts) {
+            if (!(item instanceof String text) || text.isBlank()) {
+                throw new IllegalArgumentException("Every item in texts must be a non-empty string");
+            }
+            texts.add(text);
+        }
+
+        Object modelValue = request.get("model");
+        if (modelValue != null && !(modelValue instanceof String)) {
+            throw new IllegalArgumentException("model must be a string");
+        }
+        String model = (String) modelValue;
+
+        List<float[]> embeddings = (model == null || model.isBlank())
+                ? embeddingService.generateEmbeddings(texts)
+                : embeddingService.generateEmbeddings(texts, model);
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        response.put("count", embeddings.size());
+        response.put("dimensions", embeddings.isEmpty() ? 0 : embeddings.get(0).length);
+        response.put("embeddings", embeddings);
+        if (model != null && !model.isBlank()) {
+            response.put("model", model.trim());
+        }
+        return response;
+    }
+
+    // Inspect active embedding engine configuration and cache status
+    @GetMapping("/info")
+    public Map<String, Object> getEmbeddingInfo() {
+        return embeddingService.getEmbeddingInfo();
+    }
+
+    // Vector storage counts (overall or scoped to a collection)
+    @GetMapping("/stats")
+    public Map<String, Object> getVectorStats(
+            @RequestParam(value = "collectionId", required = false) Long collectionId) {
+
+        if (collectionId != null) {
+            validateCollectionExists(collectionId);
+        }
+        long count = vectorStoreService.countVectors(collectionId);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        response.put("totalVectors", count);
+        if (collectionId != null) {
+            response.put("collectionId", collectionId);
+        }
+        return response;
+    }
+
+    // Check whether a vector document exists by ID
+    @GetMapping("/exists/{id}")
+    public Map<String, Object> vectorExists(@PathVariable String id) {
+        if (id == null || id.isBlank()) {
+            throw new IllegalArgumentException("Document ID cannot be null or empty");
+        }
+        boolean exists = vectorStoreService.existsById(id);
+        return Map.of(
+                "success", true,
+                "id", id.trim(),
+                "exists", exists
+        );
+    }
+
+    // Paginated vector listing (optional collection filter)
+    @GetMapping
+    public Map<String, Object> listVectors(
+            @RequestParam(value = "page", defaultValue = "0") int page,
+            @RequestParam(value = "size", defaultValue = "20") int size,
+            @RequestParam(value = "collectionId", required = false) Long collectionId) {
+
+        if (collectionId != null) {
+            validateCollectionExists(collectionId);
+        }
+        List<Document> items = vectorStoreService.listVectors(page, size, collectionId);
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        response.put("page", page);
+        response.put("size", size);
+        response.put("count", items.size());
+        response.put("items", items);
+        if (collectionId != null) {
+            response.put("collectionId", collectionId);
+        }
+        return response;
+    }
+
+    // Batch update vector documents (ADMIN only via PUT /api/embeddings/**)
+    @PutMapping("/batch")
+    public Map<String, Object> updateDocumentsBatch(
+            @RequestBody Map<String, Object> request) {
+
+        validateRequest(request);
+        Object rawItems = request.get("documents");
+        if (!(rawItems instanceof List<?> list) || list.isEmpty()) {
+            throw new IllegalArgumentException("documents must be a non-empty list");
+        }
+
+        List<Document> docs = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                throw new IllegalArgumentException("Each document entry must be an object");
+            }
+            Object idValue = map.get("id");
+            Object textValue = map.get("text");
+            if (!(idValue instanceof String id) || id.isBlank()
+                    || !(textValue instanceof String text) || text.isBlank()) {
+                throw new IllegalArgumentException("Each document must contain non-empty id and text");
+            }
+            Map<String, Object> metadata = extractMetadata(map.get("metadata"));
+            docs.add(new Document(id.trim(), text, metadata));
+        }
+
+        vectorStoreService.updateDocuments(docs);
+        return Map.of(
+                "success", true,
+                "updatedCount", docs.size(),
+                "message", "Documents updated successfully"
+        );
+    }
+
+    // Clear the in-memory embedding cache (ADMIN only via SecurityConfig)
+    @PostMapping("/cache/clear")
+    public Map<String, Object> clearEmbeddingCache() {
+        int evicted = embeddingService.clearCache();
+        return Map.of(
+                "success", true,
+                "evictedEntries", evicted,
+                "message", "Embedding cache cleared successfully"
+        );
+    }
+
+    // Compare similarity or distance between two texts using COSINE, EUCLIDEAN, or DOT_PRODUCT
+    @PostMapping("/similarity")
+    public Map<String, Object> compareSimilarity(
+            @RequestBody Map<String, Object> request) {
+
+        validateRequest(request);
+
+        Object firstValue = request.get("textA");
+        Object secondValue = request.get("textB");
+        if (!(firstValue instanceof String textA) || textA.isBlank()
+                || !(secondValue instanceof String textB) || textB.isBlank()) {
+            throw new IllegalArgumentException("Both textA and textB must be non-empty strings");
+        }
+
+        Object metricValue = request.get("metric");
+        if (metricValue != null && !(metricValue instanceof String)) {
+            throw new IllegalArgumentException("metric must be a string");
+        }
+        VectorSimilarityService.Metric metric =
+                similarityService.parseMetric((String) metricValue);
+
+        Object modelValue = request.get("model");
+        if (modelValue != null && !(modelValue instanceof String)) {
+            throw new IllegalArgumentException("model must be a string");
+        }
+        String model = (String) modelValue;
+
+        List<float[]> vectors = (model == null || model.isBlank())
+                ? embeddingService.generateEmbeddings(List.of(textA, textB))
+                : embeddingService.generateEmbeddings(List.of(textA, textB), model);
+
+        if (vectors == null || vectors.size() != 2) {
+            throw new IllegalStateException("Expected 2 embeddings for similarity comparison");
+        }
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("success", true);
+        response.putAll(similarityService.compare(vectors.get(0), vectors.get(1), metric));
+        if (model != null && !model.isBlank()) {
+            response.put("model", model.trim());
+        }
         return response;
     }
 

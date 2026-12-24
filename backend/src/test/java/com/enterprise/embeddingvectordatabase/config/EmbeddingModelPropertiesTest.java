@@ -116,4 +116,29 @@ class EmbeddingModelPropertiesTest {
                 properties::validateConfiguration
         );
     }
+
+    @Test
+    void shouldRejectNullPropertiesAndExposeConfiguredGetters() {
+        EmbeddingModelProperties valid = validConfiguration();
+        assertEquals("ollama", valid.getProvider());
+        assertEquals("nomic-embed-text", valid.getDefaultModel());
+        assertEquals("nomic-embed-text,all-minilm", valid.getAllowedModels());
+        assertEquals("1", valid.getModelVersion());
+
+        EmbeddingModelProperties nullProvider = validConfiguration();
+        nullProvider.setProvider(null);
+        assertThrows(IllegalStateException.class, nullProvider::validateConfiguration);
+
+        EmbeddingModelProperties nullDefault = validConfiguration();
+        nullDefault.setDefaultModel(null);
+        assertThrows(IllegalStateException.class, nullDefault::validateConfiguration);
+
+        EmbeddingModelProperties nullAllowed = validConfiguration();
+        nullAllowed.setAllowedModels(null);
+        assertThrows(IllegalStateException.class, nullAllowed::validateConfiguration);
+
+        EmbeddingModelProperties nullVersion = validConfiguration();
+        nullVersion.setModelVersion(null);
+        assertThrows(IllegalStateException.class, nullVersion::validateConfiguration);
+    }
 }

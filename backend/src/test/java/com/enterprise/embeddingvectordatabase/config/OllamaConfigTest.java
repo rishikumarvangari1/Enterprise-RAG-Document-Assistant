@@ -200,4 +200,12 @@ class OllamaConfigTest {
 
         assertEquals(null, authorization.get());
     }
+
+    @Test
+    void shouldFallbackToDefaultCloudUrlAndHandleNullApiKeys() {
+        assertEquals("https://ollama.com", ollamaConfig.ollamaConnectionDetails(null).getBaseUrl());
+        assertEquals("https://ollama.com", ollamaConfig.ollamaConnectionDetails("   ").getBaseUrl());
+        assertNotNull(ollamaConfig.ollamaRestClientCustomizer(null, 15, 60));
+        assertNotNull(ollamaConfig.ollamaWebClientCustomizer(null));
+    }
 }
