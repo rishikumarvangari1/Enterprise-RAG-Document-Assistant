@@ -84,11 +84,12 @@ public class RagPromptTemplateService {
             String conversationContext) {
 
         PromptTemplate template = new PromptTemplate(templateResource);
-        return template.create(Map.of(
+        String rendered = template.render(Map.of(
                 "conversationContext", normalizeConversationContext(conversationContext),
                 "context", taggedContext,
                 "question", question
         ));
+        return new Prompt(rendered.replace("\r\n", "\n"));
     }
 
     public Prompt createStructuredPrompt(
@@ -98,12 +99,13 @@ public class RagPromptTemplateService {
             String formatInstructions) {
 
         PromptTemplate template = new PromptTemplate(structuredPromptResource);
-        return template.create(Map.of(
+        String rendered = template.render(Map.of(
                 "format", formatInstructions,
                 "conversationContext", normalizeConversationContext(conversationContext),
                 "context", taggedContext,
                 "question", question
         ));
+        return new Prompt(rendered.replace("\r\n", "\n"));
     }
 
     public List<Document> filterEvidenceDocuments(List<Document> documents) {
