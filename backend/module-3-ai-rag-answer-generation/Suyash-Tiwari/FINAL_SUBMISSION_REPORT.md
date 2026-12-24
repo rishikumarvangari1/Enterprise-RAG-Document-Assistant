@@ -18,7 +18,7 @@
 
 ## Quality & Verification Summary
 
-- **Test Command**:
+- **Test Command (`backend/`)**:
   `mvn test -o -Dtest="Rag*Test,CitationIntegrityServiceTest,StructuredRagOutputParserTest" -DargLine="-Dnet.bytebuddy.experimental=true -XX:+EnableDynamicAgentLoading"`
-- **Latest Verified Result**: **109 tests run, 0 failures, 0 errors, 0 skipped**.
-- **Scope Discipline**: All changes remain strictly isolated to Module 3 components, prompt templates, tests, and documentation without modifying teammates' modules.
+- **Latest Verified Result (`backend/` consolidated application)**: **109 tests run, 0 failures, 0 errors, 0 skipped**.
+- **Scope Discipline**: All changes remain strictly isolated to Module 3 components, prompt templates, tests, and documentation inside both the active `backend/src/` tree and `backend/module-3-ai-rag-answer-generation/Suyash-Tiwari/` without modifying teammates' modules.
