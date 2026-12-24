@@ -192,4 +192,32 @@ class SemanticDuplicateFilteringServiceTest {
                 () -> filteringService.filterDuplicates(candidates, 0.92)
         );
     }
+
+    @Test
+    void shouldRejectBlankDocumentTextAndInvalidEmbeddingPayloads() {
+        List<Document> withBlank = List.of(
+                new Document("1", "Valid", java.util.Map.of()),
+                new Document("2", "   ", java.util.Map.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> filteringService.filterDuplicates(withBlank, 0.92));
+
+        when(embeddingService.generateEmbeddings(anyList())).thenReturn(null);
+        assertThrows(IllegalStateException.class,
+                () -> filteringService.filterDuplicates(candidates, 0.92));
+
+        when(embeddingService.generateEmbeddings(anyList()))
+                .thenReturn(List.of(new float[]{1.0f, 0.0f}));
+        assertThrows(IllegalStateException.class,
+                () -> filteringService.filterDuplicates(candidates, 0.92));
+
+        when(embeddingService.generateEmbeddings(anyList()))
+                .thenReturn(List.of(new float[]{}, new float[]{1.0f, 0.0f}, new float[]{0.0f, 1.0f}));
+        assertThrows(IllegalStateException.class,
+                () -> filteringService.filterDuplicates(candidates, 0.92));
+
+        when(embeddingService.generateEmbeddings(anyList()))
+                .thenReturn(List.of(new float[]{Float.POSITIVE_INFINITY, 0.0f}, new float[]{1.0f, 0.0f}, new float[]{0.0f, 1.0f}));
+        assertThrows(IllegalStateException.class,
+                () -> filteringService.filterDuplicates(candidates, 0.92));
+    }
 }

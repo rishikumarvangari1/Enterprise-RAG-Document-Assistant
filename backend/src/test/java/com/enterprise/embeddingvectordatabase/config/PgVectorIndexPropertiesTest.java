@@ -110,4 +110,15 @@ class PgVectorIndexPropertiesTest {
                 properties::validateConfiguration
         );
     }
+
+    @Test
+    void shouldRejectNullIndexAndDistanceTypes() {
+        PgVectorIndexProperties nullIndex = validConfiguration();
+        nullIndex.setIndexType(null);
+        assertThrows(IllegalStateException.class, nullIndex::validateConfiguration);
+
+        PgVectorIndexProperties nullDistance = validConfiguration();
+        nullDistance.setDistanceType(null);
+        assertThrows(IllegalStateException.class, nullDistance::validateConfiguration);
+    }
 }

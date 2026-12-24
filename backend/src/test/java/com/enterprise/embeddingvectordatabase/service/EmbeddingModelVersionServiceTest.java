@@ -108,6 +108,11 @@ class EmbeddingModelVersionServiceTest {
                 service.addModelVersionMetadata(Map.of());
 
         assertEquals("unknown", result.get("embedding_provider"));
+
+        ReflectionTestUtils.setField(service, "provider", null);
+        Map<String, Object> nullResult =
+                service.addModelVersionMetadata(Map.of());
+        assertEquals("unknown", nullResult.get("embedding_provider"));
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.enterprise.embeddingvectordatabase.config;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.document.Document;
 import org.springframework.ai.embedding.EmbeddingModel;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -107,5 +108,38 @@ class QueryEmbeddingOptimizationPostProcessorTest {
                 .postProcessAfterInitialization(delegate, "ollamaEmbeddingModel");
 
         assertSame(delegate, result);
+    }
+
+    @Test
+    void shouldReturnNonEmbeddingModelBeanUnchanged() {
+        Object notAModel = new Object();
+        Object result = createProcessor(true, 10)
+                .postProcessAfterInitialization(notAModel, "ollamaEmbeddingModel");
+        assertSame(notAModel, result);
+    }
+
+    @Test
+    void shouldBypassCacheForNonStringEmbedCallsBlankQueriesNullResultsAndUnwrapExceptions() {
+        EmbeddingModel delegate = mock(EmbeddingModel.class);
+        when(delegate.dimensions()).thenReturn(768);
+        Document doc = new Document("doc");
+        when(delegate.embed(doc)).thenReturn(new float[]{4.0f});
+        when(delegate.embed((String) null)).thenReturn(new float[]{5.0f});
+        when(delegate.embed("   ")).thenReturn(new float[]{6.0f});
+        when(delegate.embed("returns-null")).thenReturn(null);
+        when(delegate.embed("throws")).thenThrow(new IllegalStateException("downstream error"));
+
+        EmbeddingModel optimized = createOptimizedModel(createProcessor(true, 10), delegate);
+
+        assertEquals(768, optimized.dimensions());
+        assertArrayEquals(new float[]{4.0f}, optimized.embed(doc));
+        assertArrayEquals(new float[]{5.0f}, optimized.embed((String) null));
+        assertArrayEquals(new float[]{6.0f}, optimized.embed("   "));
+        assertNull(optimized.embed("returns-null"));
+        assertThrows(IllegalStateException.class, () -> optimized.embed("throws"));
+
+        when(delegate.embed(java.util.List.of("a")))
+                .thenReturn(java.util.List.of(new float[]{7.0f}));
+        assertEquals(1, optimized.embed(java.util.List.of("a")).size());
     }
 }

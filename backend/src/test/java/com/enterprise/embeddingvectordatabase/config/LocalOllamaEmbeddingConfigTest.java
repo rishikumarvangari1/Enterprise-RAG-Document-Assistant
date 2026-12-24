@@ -89,6 +89,13 @@ class LocalOllamaEmbeddingConfigTest {
                         768, 15, 60, ""
                 )
         );
+        assertNotNull(
+                config.ollamaEmbeddingModel(
+                        "http://localhost:11434",
+                        "nomic-embed-text:latest",
+                        768, 15, 60, null
+                )
+        );
     }
 
     @Test

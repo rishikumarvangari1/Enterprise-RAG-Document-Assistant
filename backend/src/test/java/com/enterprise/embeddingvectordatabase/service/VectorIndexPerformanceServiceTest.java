@@ -150,4 +150,29 @@ class VectorIndexPerformanceServiceTest {
         assertEquals(2, response.indexCount());
         assertEquals(3000L, response.totalIndexSizeBytes());
     }
+
+    @Test
+    void shouldHandleNullStringAndNonNumericIndexValuesGracefully() {
+        when(jdbcTemplate.queryForObject(
+                "SELECT current_database()", String.class
+        )).thenReturn("neondb");
+
+        java.util.Map<String, Object> row = new java.util.HashMap<>();
+        row.put("index_name", null);
+        row.put("index_type", "hnsw");
+        row.put("index_scans", "invalid");
+        row.put("tuples_read", 0L);
+        row.put("tuples_fetched", 0L);
+        row.put("index_size_bytes", null);
+        row.put("index_size", "0 bytes");
+        row.put("index_definition", "CREATE INDEX");
+
+        when(jdbcTemplate.queryForList(anyString())).thenReturn(List.of(row));
+
+        VectorIndexPerformanceResponse response = service.getIndexPerformance();
+        assertEquals("UP", response.status());
+        assertNull(response.indexes().get(0).indexName());
+        assertEquals(0L, response.indexes().get(0).indexScans());
+        assertEquals(0L, response.indexes().get(0).indexSizeBytes());
+    }
 }
