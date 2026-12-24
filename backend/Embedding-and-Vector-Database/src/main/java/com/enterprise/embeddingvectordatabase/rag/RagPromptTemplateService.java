@@ -9,8 +9,10 @@ import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Module 3 PromptTemplate builder for grounded QA and structured RAG outputs.
@@ -107,9 +109,20 @@ public class RagPromptTemplateService {
         if (documents == null || documents.isEmpty()) {
             return List.of();
         }
-        return documents.stream()
-                .filter(doc -> doc != null && doc.getText() != null && !doc.getText().isBlank())
-                .toList();
+        Set<String> seenKeys = new LinkedHashSet<>();
+        List<Document> uniqueEvidence = new ArrayList<>(documents.size());
+        for (Document doc : documents) {
+            if (doc == null || doc.getText() == null || doc.getText().isBlank()) {
+                continue;
+            }
+            String key = extractSourceName(doc)
+                    + "|" + extractChunkIndex(doc)
+                    + "|" + doc.getText().trim();
+            if (seenKeys.add(key)) {
+                uniqueEvidence.add(doc);
+            }
+        }
+        return uniqueEvidence;
     }
 
     public String formatTaggedContext(List<Document> documents, int maxChars) {
