@@ -77,3 +77,7 @@ target/
 tmp/
 uploads/
 .ollama-local-temp.txt
+maven-error.txt
+*.class
+*.jar
+!**/gradle/wrapper/gradle-wrapper.jar
