@@ -6,6 +6,7 @@ import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
 import com.enterprise.embeddingvectordatabase.rag.CitationIntegrityService;
 import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
 import com.enterprise.embeddingvectordatabase.rag.RagAnswerConfidenceEvaluator;
+import com.enterprise.embeddingvectordatabase.rag.RagAnswerGroundingChecker;
 import com.enterprise.embeddingvectordatabase.rag.RagGenerationAudit;
 import com.enterprise.embeddingvectordatabase.rag.RagPromptTemplateService;
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
@@ -60,6 +61,7 @@ public class RagService {
     private CitationIntegrityService citationIntegrityService = new CitationIntegrityService();
     private StructuredRagOutputParser structuredOutputParser = new StructuredRagOutputParser();
     private RagAnswerConfidenceEvaluator confidenceEvaluator = new RagAnswerConfidenceEvaluator();
+    private RagAnswerGroundingChecker groundingChecker = new RagAnswerGroundingChecker();
     private ObjectMapper objectMapper = new ObjectMapper();
     private ChatClient chatClient;
 
@@ -205,6 +207,13 @@ public class RagService {
     void setConfidenceEvaluator(RagAnswerConfidenceEvaluator confidenceEvaluator) {
         if (confidenceEvaluator != null) {
             this.confidenceEvaluator = confidenceEvaluator;
+        }
+    }
+
+    @Autowired(required = false)
+    void setGroundingChecker(RagAnswerGroundingChecker groundingChecker) {
+        if (groundingChecker != null) {
+            this.groundingChecker = groundingChecker;
         }
     }
 
@@ -661,6 +670,7 @@ public class RagService {
         StructuredRagPayload payload = structuredOutputParser.parse(rawResponse);
         if (payload != null && payload.answer() != null && !payload.answer().isBlank()) {
             String answer = payload.answer().trim();
+            boolean foundInContext = groundingChecker.resolveFoundInContext(payload.foundInContext(), answer);
             CitationIntegrity integrity = citationIntegrityService.validate(answer, availableSourceIds);
             List<StructuredCitation> filteredCitations = structuredOutputParser.filterCitedSources(
                     allCitations,
@@ -668,7 +678,7 @@ public class RagService {
                     integrity.citedSourceIds());
             double boundedConfidence = confidenceEvaluator.evaluate(
                     payload.confidenceScore(),
-                    payload.foundInContext(),
+                    foundInContext,
                     integrity);
             logger.debug("RAG generation audit: {}", RagGenerationAudit.of(
                     "STRUCTURED",
@@ -681,10 +691,10 @@ public class RagService {
                     true,
                     trimmedQuestion,
                     answer,
-                    payload.foundInContext(),
+                    foundInContext,
                     boundedConfidence,
                     retrieved.size(),
-                    payload.foundInContext() ? filteredCitations : List.of(),
+                    foundInContext ? filteredCitations : List.of(),
                     integrity,
                     Instant.now()
             );
@@ -693,7 +703,7 @@ public class RagService {
         // Deterministic fallback if the model returned non-JSON prose directly
         String plainAnswer = rawResponse.trim();
         CitationIntegrity integrity = citationIntegrityService.validate(plainAnswer, availableSourceIds);
-        boolean found = !structuredOutputParser.indicatesAbstention(plainAnswer);
+        boolean found = !groundingChecker.isAbstentionAnswer(plainAnswer);
         double fallbackConfidence = confidenceEvaluator.evaluate(0.85, found, integrity);
 
         return new StructuredRagResponse(
