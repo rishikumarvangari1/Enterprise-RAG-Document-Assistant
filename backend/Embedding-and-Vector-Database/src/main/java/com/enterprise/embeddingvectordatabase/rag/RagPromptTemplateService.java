@@ -3,6 +3,7 @@ package com.enterprise.embeddingvectordatabase.rag;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.document.Document;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Component;
@@ -23,6 +24,7 @@ public class RagPromptTemplateService {
     private final Resource qaPromptResource;
     private final Resource structuredPromptResource;
     private final Resource followupPromptResource;
+    private RagPromptSanitizer promptSanitizer = new RagPromptSanitizer();
 
     public RagPromptTemplateService() {
         this(
@@ -47,6 +49,13 @@ public class RagPromptTemplateService {
         this.qaPromptResource = qaPromptResource;
         this.structuredPromptResource = structuredPromptResource;
         this.followupPromptResource = followupPromptResource;
+    }
+
+    @Autowired(required = false)
+    void setPromptSanitizer(RagPromptSanitizer promptSanitizer) {
+        if (promptSanitizer != null) {
+            this.promptSanitizer = promptSanitizer;
+        }
     }
 
     public Prompt createQaPrompt(
@@ -119,7 +128,7 @@ public class RagPromptTemplateService {
             }
             builder.append("[").append(sourceId).append("] ")
                     .append("(source=").append(sourceName).append(")\n")
-                    .append(doc.getText());
+                    .append(promptSanitizer.sanitizeEvidenceText(doc.getText()));
         }
 
         if (builder.length() > maxChars) {
@@ -185,9 +194,10 @@ public class RagPromptTemplateService {
     }
 
     private String normalizeConversationContext(String conversationContext) {
-        return (conversationContext == null || conversationContext.isBlank())
+        String sanitized = promptSanitizer.sanitizeConversationContext(conversationContext);
+        return sanitized.isBlank()
                 ? DEFAULT_CONVERSATION_CONTEXT
-                : conversationContext;
+                : sanitized;
     }
 
     private String extractSourceName(Document doc) {
