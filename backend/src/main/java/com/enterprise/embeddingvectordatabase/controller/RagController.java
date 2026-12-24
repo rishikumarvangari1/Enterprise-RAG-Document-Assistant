@@ -23,6 +23,28 @@ public class RagController {
 
     @PostMapping("/ask")
     public RagResponse askQuestion(@RequestBody Map<String, Object> request) {
+        RagQueryParams params = parseAndValidateRequest(request);
+
+        if (params.conversationContext() == null || params.conversationContext().isBlank()) {
+            if (params.collectionId() == null) {
+                return ragService.askQuestion(params.question(), params.topK(), params.similarityThreshold());
+            }
+            return ragService.askQuestion(
+                    params.question(), params.topK(), params.similarityThreshold(), params.collectionId());
+        }
+
+        return ragService.askQuestion(
+                params.question(),
+                params.topK(),
+                params.similarityThreshold(),
+                params.collectionId(),
+                params.conversationContext());
+    }
+
+    private RagQueryParams parseAndValidateRequest(Map<String, Object> request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Request body cannot be null");
+        }
         Object questionValue = request.containsKey("question")
                 ? request.get("question")
                 : request.get("query");
@@ -65,16 +87,16 @@ public class RagController {
         }
 
         String conversationContext = (String) contextValue;
+        return new RagQueryParams(question, topK, similarityThreshold, collectionId, conversationContext);
+    }
 
-        if (conversationContext == null || conversationContext.isBlank()) {
-            if (collectionId == null) {
-                return ragService.askQuestion(question, topK, similarityThreshold);
-            }
-            return ragService.askQuestion(question, topK, similarityThreshold, collectionId);
-        }
-
-        return ragService.askQuestion(
-                question, topK, similarityThreshold, collectionId, conversationContext);
+    private record RagQueryParams(
+            String question,
+            int topK,
+            double similarityThreshold,
+            Long collectionId,
+            String conversationContext
+    ) {
     }
 
     private Long extractCollectionId(Object value) {
