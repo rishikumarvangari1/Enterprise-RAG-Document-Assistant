@@ -6,6 +6,7 @@ import org.springframework.ai.converter.BeanOutputConverter;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Parses LLM structured responses via Spring AI BeanOutputConverter,
@@ -15,6 +16,7 @@ import java.util.List;
 public class StructuredRagOutputParser {
 
     private static final Logger logger = LoggerFactory.getLogger(StructuredRagOutputParser.class);
+    private static final Pattern TRAILING_COMMA_PATTERN = Pattern.compile(",\\s*([}\\]])");
 
     public String getFormatInstructions() {
         return new BeanOutputConverter<>(StructuredRagPayload.class).getFormat();
@@ -28,15 +30,29 @@ public class StructuredRagOutputParser {
         BeanOutputConverter<StructuredRagPayload> converter =
                 new BeanOutputConverter<>(StructuredRagPayload.class);
 
-        String cleaned = stripMarkdownFences(rawResponse.trim());
-        StructuredRagPayload direct = tryConvert(converter, cleaned);
+        String cleaned = stripMarkdownFences(rawResponse.replace("\uFEFF", "").trim());
+        StructuredRagPayload direct = tryConvertWithRepair(converter, cleaned);
         if (direct != null) {
             return direct;
         }
 
         String extractedJson = extractFirstJsonObject(cleaned);
         if (extractedJson != null && !extractedJson.equals(cleaned)) {
-            return tryConvert(converter, extractedJson);
+            return tryConvertWithRepair(converter, extractedJson);
+        }
+        return null;
+    }
+
+    private StructuredRagPayload tryConvertWithRepair(
+            BeanOutputConverter<StructuredRagPayload> converter,
+            String candidate) {
+        StructuredRagPayload parsed = tryConvert(converter, candidate);
+        if (parsed != null) {
+            return parsed;
+        }
+        String repaired = TRAILING_COMMA_PATTERN.matcher(candidate).replaceAll("$1");
+        if (!repaired.equals(candidate)) {
+            return tryConvert(converter, repaired);
         }
         return null;
     }
