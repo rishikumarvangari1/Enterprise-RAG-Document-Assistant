@@ -8,21 +8,32 @@ import java.util.Map;
 import java.math.BigDecimal;
 import java.util.UUID;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class VectorStoreService {
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
     private final VectorStore vectorStore;
     private final EmbeddingModelVersionService modelVersionService;
     private final QueryNormalizationService queryNormalizationService;
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired(required = false)
+    public void setJdbcTemplate(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     @Value("${app.vector-storage.batch-size:100}")
     private int storageBatchSize = 100;
@@ -228,6 +239,105 @@ public class VectorStoreService {
     }
 
     /**
+     * Batch-updates multiple existing documents transactionally.
+     */
+    @Transactional
+    public void updateDocuments(List<Document> documents) {
+        storeDocuments(documents);
+    }
+
+    /**
+     * Checks whether a vector document with the given ID exists in public.vector_store.
+     */
+    public boolean existsById(String id) {
+        String validatedId = validateDocumentId(id);
+        JdbcTemplate template = requireJdbcTemplate();
+        Boolean exists = template.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM public.vector_store WHERE id::text = ?)",
+                Boolean.class,
+                validatedId);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    /**
+     * Returns total stored vector count, optionally scoped to one collection.
+     */
+    public long countVectors(Long collectionId) {
+        JdbcTemplate template = requireJdbcTemplate();
+        if (collectionId == null) {
+            Long count = template.queryForObject(
+                    "SELECT COUNT(*) FROM public.vector_store",
+                    Long.class);
+            return count == null ? 0L : count;
+        }
+        validateCollectionId(collectionId);
+        Long count = template.queryForObject(
+                "SELECT COUNT(*) FROM public.vector_store "
+                        + "WHERE json_typeof(metadata -> 'collection_id') = 'number' "
+                        + "AND metadata ->> 'collection_id' = ?",
+                Long.class,
+                String.valueOf(collectionId));
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * Returns a paginated list of stored vector documents.
+     */
+    public List<Document> listVectors(int page, int size, Long collectionId) {
+        if (page < 0) {
+            throw new IllegalArgumentException("Page index must be non-negative");
+        }
+        if (size < 1 || size > 100) {
+            throw new IllegalArgumentException("Page size must be between 1 and 100");
+        }
+        if (collectionId != null) {
+            validateCollectionId(collectionId);
+        }
+        JdbcTemplate template = requireJdbcTemplate();
+        int offset = page * size;
+
+        String sql = collectionId == null
+                ? "SELECT id::text AS document_id, content, metadata::text AS metadata_json "
+                        + "FROM public.vector_store ORDER BY id LIMIT ? OFFSET ?"
+                : "SELECT id::text AS document_id, content, metadata::text AS metadata_json "
+                        + "FROM public.vector_store "
+                        + "WHERE json_typeof(metadata -> 'collection_id') = 'number' "
+                        + "AND metadata ->> 'collection_id' = ? "
+                        + "ORDER BY id LIMIT ? OFFSET ?";
+
+        if (collectionId == null) {
+            return template.query(sql, (rs, rowNum) -> mapStoredDocument(
+                    rs.getString("document_id"),
+                    rs.getString("content"),
+                    rs.getString("metadata_json")), size, offset);
+        }
+        return template.query(sql, (rs, rowNum) -> mapStoredDocument(
+                rs.getString("document_id"),
+                rs.getString("content"),
+                rs.getString("metadata_json")), String.valueOf(collectionId), size, offset);
+    }
+
+    private JdbcTemplate requireJdbcTemplate() {
+        if (jdbcTemplate == null) {
+            throw new IllegalStateException("JdbcTemplate is not configured for vector queries");
+        }
+        return jdbcTemplate;
+    }
+
+    private Document mapStoredDocument(String id, String content, String metadataJson) {
+        try {
+            Map<String, Object> metadata = metadataJson == null
+                    ? new LinkedHashMap<>()
+                    : OBJECT_MAPPER.readValue(
+                            metadataJson,
+                            new TypeReference<LinkedHashMap<String, Object>>() {});
+            return new Document(id, content == null ? "" : content, metadata);
+        } catch (Exception exception) {
+            throw new IllegalStateException("Unable to read stored vector metadata", exception);
+        }
+    }
+
+    /**
      * Deletes one document using its ID.
      */
     @Transactional
@@ -402,44 +512,9 @@ public class VectorStoreService {
         List<Document> matches = searchSimilarText(
                 text, topK, collectionId, similarityThreshold);
 
-        String normalizedText = normalizeDuplicateText(text);
-
-        List<Map<String, Object>> exactDuplicates = new ArrayList<>();
-        List<Map<String, Object>> semanticDuplicates = new ArrayList<>();
-
-        for (Document document : matches) {
-            if (document == null) {
-                continue;
-            }
-
-            Map<String, Object> candidate = new LinkedHashMap<>();
-            candidate.put("id", document.getId());
-            candidate.put("text", document.getText());
-            candidate.put("metadata", document.getMetadata());
-
-            if (document.getScore() != null) {
-                candidate.put("score", document.getScore());
-            }
-
-            if (normalizedText.equals(
-                    normalizeDuplicateText(document.getText()))) {
-                exactDuplicates.add(candidate);
-            } else {
-                semanticDuplicates.add(candidate);
-            }
-        }
-
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("duplicateFound",
-                !exactDuplicates.isEmpty() || !semanticDuplicates.isEmpty());
-        response.put("exactDuplicateFound", !exactDuplicates.isEmpty());
-        response.put("semanticDuplicateFound", !semanticDuplicates.isEmpty());
-        response.put("exactDuplicates", exactDuplicates);
-        response.put("semanticDuplicates", semanticDuplicates);
-        response.put("checkedCandidates", matches.size());
-
-        return response;
+        return buildDuplicateCheckResponse(text, matches);
     }
+
     public Map<String, Object> checkForDuplicates(
             String text,
             int topK,
@@ -450,6 +525,13 @@ public class VectorStoreService {
 
         List<Document> matches =
                 searchSimilarText(text, topK, similarityThreshold);
+
+        return buildDuplicateCheckResponse(text, matches);
+    }
+
+    private Map<String, Object> buildDuplicateCheckResponse(
+            String text,
+            List<Document> matches) {
 
         String normalizedText = normalizeDuplicateText(text);
 

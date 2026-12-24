@@ -14,8 +14,10 @@ import java.util.Map;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.text.PDFTextStripper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.transformer.splitter.TokenTextSplitter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -27,6 +29,10 @@ public class DocumentProcessingService {
     private static final int MAX_PDF_PAGES = 100;
     private static final int MAX_EXTRACTED_TEXT_CHARS = 2_000_000;
     private static final int MAX_GENERATED_CHUNKS = 5_000;
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    @Value("${app.document-processing.chunk-size:800}")
+    private int chunkSize = 800;
 
     public List<Document> processFile(MultipartFile file) throws IOException {
         if (file == null || file.isEmpty()) {
@@ -55,18 +61,29 @@ public class DocumentProcessingService {
             documents = extractPdfDocuments(bytes, filename);
         } else if (lowerName.endsWith(".txt")) {
             validateContentType(contentType, "text/plain");
-
-            String text = decodeUtf8Text(bytes);
-            if (text.isBlank()) {
-                throw new IllegalArgumentException(
-                        "The uploaded file contains no text");
+            documents = List.of(createTextDocument(decodeUtf8Text(bytes), filename, "text"));
+        } else if (lowerName.endsWith(".md") || lowerName.endsWith(".markdown")) {
+            validateContentTypes(contentType, "text/markdown", "text/plain", "text/x-markdown");
+            documents = List.of(createTextDocument(decodeUtf8Text(bytes), filename, "markdown"));
+        } else if (lowerName.endsWith(".csv")) {
+            validateContentTypes(contentType, "text/csv", "application/csv", "text/plain");
+            documents = List.of(createTextDocument(decodeUtf8Text(bytes), filename, "csv"));
+        } else if (lowerName.endsWith(".json")) {
+            validateContentTypes(contentType, "application/json", "text/json", "text/plain");
+            String rawJson = decodeUtf8Text(bytes);
+            try {
+                OBJECT_MAPPER.readTree(rawJson);
+            } catch (Exception exception) {
+                throw new IllegalArgumentException("The uploaded JSON file is invalid");
             }
-
-            validateExtractedTextLength(text.length());
-            documents = List.of(new Document(text, Map.of("source", filename)));
+            documents = List.of(createTextDocument(rawJson, filename, "json"));
+        } else if (lowerName.endsWith(".html") || lowerName.endsWith(".htm")) {
+            validateContentTypes(contentType, "text/html", "application/xhtml+xml", "text/plain");
+            String cleanedHtml = stripHtml(decodeUtf8Text(bytes));
+            documents = List.of(createTextDocument(cleanedHtml, filename, "html"));
         } else {
             throw new IllegalArgumentException(
-                    "Only PDF and TXT files are supported");
+                    "Supported file types: PDF, TXT, MD, CSV, JSON, and HTML");
         }
 
         if (documents.isEmpty()) {
@@ -75,6 +92,7 @@ public class DocumentProcessingService {
         }
 
         List<Document> allChunks = new ArrayList<>();
+        int effectiveChunkSize = chunkSize > 0 ? chunkSize : 800;
 
         for (Document document : documents) {
             if (document.getText() == null || document.getText().isBlank()) {
@@ -88,6 +106,7 @@ public class DocumentProcessingService {
                     remaining + 1, MAX_GENERATED_CHUNKS);
 
             TokenTextSplitter splitter = TokenTextSplitter.builder()
+                    .withChunkSize(effectiveChunkSize)
                     .withMaxNumChunks(allowedForThisDocument)
                     .build();
 
@@ -218,19 +237,53 @@ public class DocumentProcessingService {
         private static final long serialVersionUID = 1L;
     }
 
-    private void validateContentType(String contentType, String expectedType) {
+    private Document createTextDocument(String text, String filename, String documentType) {
+        if (text == null || text.isBlank()) {
+            throw new IllegalArgumentException(
+                    "The uploaded file contains no text");
+        }
+        validateExtractedTextLength(text.length());
+        return new Document(text, Map.of(
+                "source", filename,
+                "file_name", filename,
+                "document_type", documentType));
+    }
+
+    private void validateContentTypes(String contentType, String... expectedTypes) {
         if (contentType == null || contentType.isBlank()) {
             return;
         }
-
         String normalized = contentType.split(";")[0].trim()
                 .toLowerCase(Locale.ROOT);
-
-        if (!expectedType.equals(normalized)
-                && !"application/octet-stream".equals(normalized)) {
-            throw new IllegalArgumentException(
-                    "Uploaded file content type does not match its extension");
+        if ("application/octet-stream".equals(normalized)) {
+            return;
         }
+        for (String expected : expectedTypes) {
+            if (expected.equals(normalized)) {
+                return;
+            }
+        }
+        throw new IllegalArgumentException(
+                "Uploaded file content type does not match its extension");
+    }
+
+    private String stripHtml(String html) {
+        return html
+                .replaceAll("(?is)<script[^>]*>.*?</script>", " ")
+                .replaceAll("(?is)<style[^>]*>.*?</style>", " ")
+                .replaceAll("(?s)<[^>]+>", " ")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private void validateContentType(String contentType, String expectedType) {
+        validateContentTypes(contentType, expectedType);
     }
 
     private void validatePdfSignature(byte[] bytes) {

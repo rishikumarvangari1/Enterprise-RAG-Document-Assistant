@@ -27,6 +27,7 @@ public class DocumentCollectionService {
     @Transactional
     public DocumentCollection create(String name, String description) {
         String normalized = validateName(name);
+        String validatedDescription = validateDescription(description);
 
         if (repository.existsByNameIgnoreCase(normalized)) {
             throw new IllegalArgumentException("Collection already exists");
@@ -34,7 +35,7 @@ public class DocumentCollectionService {
 
         DocumentCollection collection = new DocumentCollection();
         collection.setName(normalized);
-        collection.setDescription(description);
+        collection.setDescription(validatedDescription);
 
         return repository.save(collection);
     }
@@ -43,6 +44,7 @@ public class DocumentCollectionService {
     public DocumentCollection update(Long id, String name, String description) {
         DocumentCollection collection = findById(id);
         String normalized = validateName(name);
+        String validatedDescription = validateDescription(description);
 
         if (!collection.getName().equalsIgnoreCase(normalized)
                 && repository.existsByNameIgnoreCase(normalized)) {
@@ -52,7 +54,7 @@ public class DocumentCollectionService {
         if (!collection.getName().equalsIgnoreCase(normalized)) {
             collection.setName(normalized);
         }
-        collection.setDescription(description);
+        collection.setDescription(validatedDescription);
 
         return repository.save(collection);
     }
@@ -70,5 +72,19 @@ public class DocumentCollectionService {
         }
 
         return name.trim();
+    }
+
+    private String validateDescription(String description) {
+        if (description == null) {
+            return null;
+        }
+
+        String trimmed = description.trim();
+        if (trimmed.length() > 500) {
+            throw new IllegalArgumentException(
+                    "Collection description must not exceed 500 characters");
+        }
+
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

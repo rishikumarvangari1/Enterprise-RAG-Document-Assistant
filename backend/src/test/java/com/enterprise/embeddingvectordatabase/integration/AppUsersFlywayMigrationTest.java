@@ -39,9 +39,9 @@ class AppUsersFlywayMigrationTest {
         flyway.migrate();
 
         assertEquals(
-                2,
+                3,
                 flyway.info().applied().length,
-                "Both V1 and V2 migrations should be applied"
+                "V1, V2, and V3 migrations should be applied"
         );
 
         try (Connection connection = DriverManager.getConnection(

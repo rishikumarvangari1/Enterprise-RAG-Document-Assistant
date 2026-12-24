@@ -29,6 +29,9 @@ public class DocumentCollectionController {
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public DocumentCollection create(@RequestBody Map<String, String> body) {
+        if (body == null) {
+            throw new IllegalArgumentException("Request body cannot be empty");
+        }
         return service.create(body.get("name"), body.get("description"));
     }
 
@@ -36,6 +39,9 @@ public class DocumentCollectionController {
     public DocumentCollection update(
             @PathVariable Long id,
             @RequestBody Map<String, String> body) {
+        if (body == null) {
+            throw new IllegalArgumentException("Request body cannot be empty");
+        }
         return service.update(id, body.get("name"), body.get("description"));
     }
 

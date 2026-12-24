@@ -455,7 +455,7 @@ public class RagService {
                         boundedConversationContext.isBlank()
                                 ? "No additional conversation context supplied."
                                 : boundedConversationContext,
-                        context,
+                        promptContext,
                         trimmedQuestion);
 
         String answer;

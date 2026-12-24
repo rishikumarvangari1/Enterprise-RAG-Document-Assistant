@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
@@ -77,6 +78,15 @@ public class EmbeddingService {
     @Value("${app.embedding.quality.normalized-tolerance:0.001}")
     private double normalizedMagnitudeTolerance = 0.001;
 
+    @Value("${app.embedding.max-input-chars:32000}")
+    private int maxInputChars = 32000;
+
+    @Value("${app.embedding.retry.max-attempts:2}")
+    private int retryMaxAttempts = 2;
+
+    @Value("${app.embedding.retry.initial-delay-ms:100}")
+    private long retryInitialDelayMs = 100L;
+
     public EmbeddingService(EmbeddingModel embeddingModel) {
         this.embeddingModel = embeddingModel;
     }
@@ -104,8 +114,9 @@ public class EmbeddingService {
 
         long startedAt = System.nanoTime();
 
+        final String processedText = text;
         try {
-            float[] embedding = embeddingModel.embed(text);
+            float[] embedding = invokeWithRetry(() -> embeddingModel.embed(processedText));
 
             validateEmbedding(embedding);
 
@@ -139,14 +150,14 @@ public class EmbeddingService {
             String text,
             String modelName) {
 
-        validateText(text);
-        text = preprocessText(text);
-
         String selectedModel = resolveModel(modelName);
 
         if (selectedModel.equals(getConfiguredDefaultModel())) {
             return generateEmbedding(text);
         }
+
+        validateText(text);
+        text = preprocessText(text);
 
         float[] cached = getCachedEmbedding(selectedModel, text);
 
@@ -262,14 +273,14 @@ logger.debug(
             List<String> texts,
             String modelName) {
 
-        validateTexts(texts);
-        texts = preprocessTexts(texts);
-
         String selectedModel = resolveModel(modelName);
 
         if (selectedModel.equals(getConfiguredDefaultModel())) {
             return generateEmbeddings(texts);
         }
+
+        validateTexts(texts);
+        texts = preprocessTexts(texts);
 
         logger.info(
                 "Generating batch embeddings using model: {}",
@@ -298,6 +309,16 @@ logger.debug(
                     exception
             );
         }
+    }
+
+    public CompletableFuture<List<float[]>> generateEmbeddingsAsync(
+            List<String> texts,
+            String modelName) {
+
+        return CompletableFuture.supplyAsync(() ->
+                modelName == null || modelName.isBlank()
+                        ? generateEmbeddings(texts)
+                        : generateEmbeddings(texts, modelName));
     }
 
     // =========================================================
@@ -351,6 +372,37 @@ logger.debug(
                 iterator.remove();
             }
         }
+    }
+
+    public synchronized int clearCache() {
+        int evicted = embeddingCache.size();
+        embeddingCache.clear();
+        return evicted;
+    }
+
+    public synchronized Map<String, Object> getEmbeddingInfo() {
+        Set<String> allowedModels = Arrays
+                .stream(getAllowedModelsCsv().split(","))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+
+        String configuredDefault = getConfiguredDefaultModel();
+        if (!configuredDefault.isEmpty()) {
+            allowedModels.add(configuredDefault);
+        }
+
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("provider", embeddingProvider);
+        info.put("defaultModel", configuredDefault);
+        info.put("allowedModels", new ArrayList<>(allowedModels));
+        info.put("modelVersion", modelVersion);
+        info.put("expectedDimensions", expectedDimensions);
+        info.put("normalizationEnabled", normalizationEnabled);
+        info.put("cacheEnabled", cacheEnabled);
+        info.put("cacheMaxSize", cacheMaxSize);
+        info.put("cacheSize", embeddingCache.size());
+        return info;
     }
 
     private List<float[]> generateBatchWithCache(
@@ -605,6 +657,42 @@ logger.debug(
                     "Input text cannot be null or empty"
             );
         }
+
+        if (maxInputChars > 0 && text.length() > maxInputChars) {
+            throw new IllegalArgumentException(
+                    "Input text exceeds maximum allowed length of "
+                            + maxInputChars + " characters"
+            );
+        }
+    }
+
+    private <T> T invokeWithRetry(java.util.function.Supplier<T> action) {
+        int attempts = Math.max(1, retryMaxAttempts);
+        long delay = Math.max(0L, retryInitialDelayMs);
+
+        RuntimeException lastException = null;
+        for (int attempt = 1; attempt <= attempts; attempt++) {
+            try {
+                return action.get();
+            } catch (IllegalArgumentException exception) {
+                throw exception;
+            } catch (RuntimeException exception) {
+                lastException = exception;
+                if (attempt == attempts) {
+                    throw exception;
+                }
+                if (delay > 0L) {
+                    try {
+                        Thread.sleep(delay);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw exception;
+                    }
+                    delay *= 2L;
+                }
+            }
+        }
+        throw lastException;
     }
 
     private void validateTexts(List<String> texts) {
