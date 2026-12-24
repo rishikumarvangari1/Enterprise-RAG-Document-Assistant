@@ -24,8 +24,12 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.document.Document;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import reactor.core.publisher.Flux;
 
+import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -376,6 +380,132 @@ public class RagService {
         return citationIntegrityService.validate(
                 answer,
                 availableSourceIds == null ? List.of() : availableSourceIds);
+    }
+
+    public SseEmitter streamQuestion(
+            String question,
+            int topK,
+            double similarityThreshold,
+            Long collectionId,
+            String conversationContext) {
+
+        RetrievedContext retrievedContext = retrieveContextDocuments(
+                question,
+                topK,
+                similarityThreshold,
+                collectionId,
+                conversationContext,
+                null
+        );
+
+        SseEmitter emitter = new SseEmitter(120_000L);
+        streamRetrievedContextToEmitter(emitter, retrievedContext);
+        return emitter;
+    }
+
+    private void streamRetrievedContextToEmitter(
+            SseEmitter emitter,
+            RetrievedContext retrievedContext) {
+
+        if (!retrievedContext.hasEvidence()) {
+            sendSseEvent(emitter, "citations", Map.of(
+                    "foundInContext", false,
+                    "citations", List.of()
+            ));
+            sendSseEvent(emitter, "token", Map.of("text", NO_CONTEXT_ANSWER));
+            sendSseEvent(emitter, "done", "[DONE]");
+            emitter.complete();
+            return;
+        }
+
+        List<StructuredCitation> citations =
+                promptTemplateService.buildCitations(retrievedContext.documents());
+        List<String> availableSourceIds =
+                promptTemplateService.buildAvailableSourceIds(retrievedContext.documents());
+
+        sendSseEvent(emitter, "citations", Map.of(
+                "foundInContext", true,
+                "citations", citations
+        ));
+
+        String taggedContext = promptTemplateService.formatTaggedContext(
+                retrievedContext.documents(),
+                MAX_CONTEXT_CHARS);
+
+        String conversationContext = retrievedContext.boundedConversationContext();
+        Prompt rawPrompt = (conversationContext != null && !conversationContext.isBlank())
+                ? promptTemplateService.createFollowupPrompt(
+                        retrievedContext.trimmedQuestion(),
+                        taggedContext,
+                        conversationContext)
+                : promptTemplateService.createQaPrompt(
+                        retrievedContext.trimmedQuestion(),
+                        taggedContext,
+                        conversationContext);
+        Prompt prompt = ensurePromptOptions(rawPrompt);
+
+        ChatClient client = resolveChatClient();
+        StringBuilder streamedAnswer = new StringBuilder();
+        try {
+            Flux<String> tokenStream = client.prompt(prompt).stream().content();
+            if (tokenStream == null) {
+                String fallbackAnswer = client.prompt(prompt).call().content();
+                String trimmedFallback = fallbackAnswer == null ? "" : fallbackAnswer.trim();
+                if (!trimmedFallback.isEmpty()) {
+                    sendSseEvent(emitter, "token", Map.of("text", trimmedFallback));
+                }
+                sendSseEvent(emitter, "integrity",
+                        citationIntegrityService.validate(trimmedFallback, availableSourceIds));
+                sendSseEvent(emitter, "done", "[DONE]");
+                emitter.complete();
+                return;
+            }
+
+            tokenStream.subscribe(
+                    token -> {
+                        if (token != null && !token.isEmpty()) {
+                            streamedAnswer.append(token);
+                            sendSseEvent(emitter, "token", Map.of("text", token));
+                        }
+                    },
+                    error -> {
+                        logger.error("RAG streaming failed (exceptionType={})",
+                                error.getClass().getSimpleName());
+                        sendSseEvent(emitter, "error", Map.of(
+                                "message", "AI streaming completion failed"));
+                        emitter.completeWithError(error);
+                    },
+                    () -> {
+                        CitationIntegrity integrity = citationIntegrityService.validate(
+                                streamedAnswer.toString().trim(),
+                                availableSourceIds);
+                        logger.debug("RAG generation audit: {}", RagGenerationAudit.of(
+                                "STREAM",
+                                retrievedContext.documents().size(),
+                                integrity,
+                                1.0,
+                                0L).toLogSummary());
+                        sendSseEvent(emitter, "integrity", integrity);
+                        sendSseEvent(emitter, "done", "[DONE]");
+                        emitter.complete();
+                    }
+            );
+        } catch (RuntimeException exception) {
+            logger.error("RAG streaming failed (exceptionType={})",
+                    exception.getClass().getSimpleName());
+            sendSseEvent(emitter, "error", Map.of("message", "AI chat completion failed"));
+            emitter.completeWithError(exception);
+        }
+    }
+
+    private void sendSseEvent(SseEmitter emitter, String eventName, Object data) {
+        try {
+            emitter.send(SseEmitter.event()
+                    .name(eventName)
+                    .data(data, MediaType.APPLICATION_JSON));
+        } catch (IOException ioException) {
+            logger.debug("Client disconnected during SSE event '{}'", eventName);
+        }
     }
 
     private StructuredRagResponse executeStructuredQuestion(
