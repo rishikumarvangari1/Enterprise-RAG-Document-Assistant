@@ -78,4 +78,23 @@ class StructuredRagOutputParserTest {
         List<StructuredCitation> fallback = parser.filterCitedSources(all, List.of("S99"), List.of());
         assertEquals(2, fallback.size());
     }
+
+    @Test
+    void parseRepairsUtf8BomAndTrailingCommasInJson() {
+        String raw = "\uFEFF```JSON\n"
+                + "{\n"
+                + "  \"answer\": \"TLS 1.3 is required [S1].\",\n"
+                + "  \"foundInContext\": true,\n"
+                + "  \"confidenceScore\": 0.9,\n"
+                + "  \"citedSourceIds\": [\"S1\",],\n"
+                + "}\n"
+                + "```";
+
+        StructuredRagPayload payload = parser.parse(raw);
+
+        assertNotNull(payload);
+        assertEquals("TLS 1.3 is required [S1].", payload.answer());
+        assertTrue(payload.foundInContext());
+        assertEquals(List.of("S1"), payload.citedSourceIds());
+    }
 }
