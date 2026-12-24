@@ -365,6 +365,15 @@ public class RagService {
         );
     }
 
+    public CitationIntegrity validateCitations(String answer, List<String> availableSourceIds) {
+        if (answer == null || answer.isBlank()) {
+            throw new IllegalArgumentException("Answer text cannot be empty");
+        }
+        return citationIntegrityService.validate(
+                answer,
+                availableSourceIds == null ? List.of() : availableSourceIds);
+    }
+
     public SseEmitter streamQuestion(
             String question,
             int topK,

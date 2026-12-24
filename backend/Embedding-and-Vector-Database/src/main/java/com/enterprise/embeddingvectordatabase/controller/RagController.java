@@ -1,5 +1,6 @@
 package com.enterprise.embeddingvectordatabase.controller;
 
+import com.enterprise.embeddingvectordatabase.rag.CitationIntegrity;
 import com.enterprise.embeddingvectordatabase.rag.ExplicitContextChunk;
 import com.enterprise.embeddingvectordatabase.rag.RagResponse;
 import com.enterprise.embeddingvectordatabase.rag.StructuredRagResponse;
@@ -78,9 +79,55 @@ public class RagController {
                         "/api/rag/structured",
                         "/api/rag/stream",
                         "/api/rag/ask-with-context",
+                        "/api/rag/validate-citations",
+                        "/api/rag/capabilities",
                         "/api/rag/health"
                 )
         );
+    }
+
+    @GetMapping("/capabilities")
+    public Map<String, Object> capabilities() {
+        return Map.of(
+                "module", "module-3-ai-rag-answer-generation",
+                "promptTemplates", List.of(
+                        "prompts/rag-qa.st",
+                        "prompts/rag-structured.st",
+                        "prompts/rag-followup.st"
+                ),
+                "structuredOutput", "BeanOutputConverter<StructuredRagPayload> -> StructuredRagResponse",
+                "sseEvents", List.of("citations", "token", "integrity", "done"),
+                "safeguards", List.of(
+                        "RagPromptSanitizer",
+                        "CitationIntegrityService",
+                        "RagAnswerGroundingChecker",
+                        "RagAnswerConfidenceEvaluator"
+                )
+        );
+    }
+
+    @PostMapping("/validate-citations")
+    public CitationIntegrity validateCitations(@RequestBody Map<String, Object> request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Request body cannot be null");
+        }
+        Object answerObj = request.get("answer");
+        if (answerObj != null && !(answerObj instanceof String)) {
+            throw new IllegalArgumentException("answer must be a string");
+        }
+        Object sourceIdsObj = request.get("availableSourceIds");
+        if (sourceIdsObj != null && !(sourceIdsObj instanceof List<?>)) {
+            throw new IllegalArgumentException("availableSourceIds must be a list");
+        }
+        List<String> availableSourceIds = new ArrayList<>();
+        if (sourceIdsObj instanceof List<?> rawList) {
+            for (Object item : rawList) {
+                if (item != null) {
+                    availableSourceIds.add(String.valueOf(item));
+                }
+            }
+        }
+        return ragService.validateCitations((String) answerObj, availableSourceIds);
     }
 
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
