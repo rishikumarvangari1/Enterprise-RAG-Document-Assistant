@@ -2,22 +2,30 @@ import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
   Upload,
-  FileText,
+  Search,
+  FolderKanban,
   MessageSquare,
+  Activity,
   BrainCircuit,
 } from "lucide-react";
 import { ROUTES } from "../../utils/constants";
+import { getStoredUser } from "../../services/api";
 
-// Each menu item: text, URL, and icon.
-const navItems = [
-  { label: "Dashboard", path: ROUTES.DASHBOARD, icon: LayoutDashboard },
-  { label: "Upload", path: ROUTES.UPLOAD, icon: Upload },
-  { label: "Documents", path: ROUTES.DOCUMENTS, icon: FileText },
-  { label: "AI Chat", path: ROUTES.CHAT, icon: MessageSquare },
-];
-
-// Props: isOpen (is the mobile menu open?) and onClose (function to close it)
 function Sidebar({ isOpen, onClose }) {
+  const user = getStoredUser();
+  const isAdmin = user?.role === "ADMIN";
+
+  const navItems = [
+    { label: "Dashboard", path: ROUTES.DASHBOARD, icon: LayoutDashboard },
+    { label: "Upload", path: ROUTES.UPLOAD, icon: Upload },
+    { label: "Search", path: ROUTES.DOCUMENTS, icon: Search },
+    { label: "Collections", path: ROUTES.COLLECTIONS, icon: FolderKanban },
+    { label: "AI Chat", path: ROUTES.CHAT, icon: MessageSquare },
+    ...(isAdmin
+      ? [{ label: "Diagnostics", path: ROUTES.ADMIN, icon: Activity }]
+      : []),
+  ];
+
   return (
     <>
       <aside className={`sidebar ${isOpen ? "sidebar--open" : ""}`}>
@@ -46,7 +54,6 @@ function Sidebar({ isOpen, onClose }) {
         <div className="sidebar__footer">Enterprise Document Assistant</div>
       </aside>
 
-      {/* Dark background behind the menu on mobile. Clicking it closes the menu. */}
       {isOpen && <div className="sidebar-overlay" onClick={onClose} />}
     </>
   );
