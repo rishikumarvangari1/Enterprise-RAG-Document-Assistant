@@ -1,99 +1,103 @@
-﻿# Enterprise RAG Document Assistant
+# Enterprise RAG Document Assistant: Frontend
 
-An enterprise-grade Retrieval-Augmented Generation (RAG) document assistant built with **Java 21, Spring Boot 4.2.0, Spring AI 2.1.0, PostgreSQL + pgvector, Ollama, and React 19 + Vite**.
+React + Vite frontend for the Spring Boot RAG backend in this repository
+(Module 5: frontend and final integration).
 
-## Project Structure
+Pages: **Dashboard**, **Upload**, **Documents**, **AI Assistant** (chat with source citations).
 
-```text
-Enterprise-RAG-Document-Assistant/
-├── backend/
-│   ├── pom.xml
-│   ├── src/
-│   │   ├── main/java/com/enterprise/embeddingvectordatabase/
-│   │   ├── main/resources/db/migration/     # Flyway V1–V3
-│   │   └── test/java/com/enterprise/embeddingvectordatabase/
-│   ├── module-1-document-upload-processing/
-│   ├── module-2-embeddings-vector-database/
-│   ├── module-3-ai-rag-answer-generation/
-│   ├── module-4-backend-data-access/
-│   └── Embedding-and-Vector-Database/       # Historical reference module
-├── frontend/
-│   ├── package.json
-│   └── src/
-│       ├── pages/                           # Login, Dashboard, Upload, Search, Collections, Chat, Diagnostics
-│       ├── components/
-│       └── services/api.js
-├── database/
-├── project-resources/
-├── .gitignore
-├── CONTRIBUTING.md
-└── README.md
-```
+## Requirements
 
-## Module & Contributor Assignments
+- Node.js 18 or newer (20 LTS recommended)
+- The Spring Boot backend on port 8082 (only needed in live mode)
 
-| Module | Responsibility | Contributor |
-|---|---|---|
-| Module 1 | Document Upload and Processing | Aniket Mote |
-| Module 2 | Embeddings and Vector Database | Rishi Kumar Vangari |
-| Module 3 | AI and RAG Answer Generation | Suyash Tiwari |
-| Module 4 | Backend and Data Access | Manthan Domde |
-| Module 5 | Frontend and Final Integration | Anshika Singhroul |
+## Setup
 
-## Technology Stack
-
-- **Backend:** Java 21, Spring Boot 4.2.0, Spring AI 2.1.0, Spring Security (JWT + RBAC), Maven
-- **AI / Models:** Ollama (`nomic-embed-text:latest`, 768 dimensions; `llama3.2:latest`)
-- **Database:** PostgreSQL / Neon with `pgvector` (HNSW & IVFFlat indexing), Flyway (`V1`–`V3`)
-- **Frontend:** React 19, Vite 8, Axios, React Router 7, Lucide Icons
-- **Testing & Quality:** JUnit 5, Mockito, Testcontainers (`pgvector/pgvector:pg17`), JaCoCo
-
-## Key Backend Capabilities & Endpoints
-
-- **Authentication:** `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`
-- **Documents (Module 1):** `POST /api/documents/upload` (PDF, TXT, MD, CSV, JSON, HTML with validation and configurable chunking)
-- **Embeddings & Vectors (Module 2):**
-  - `POST /api/embeddings/generate`, `POST /api/embeddings/batch`, `POST /api/embeddings/similarity` (`COSINE`, `EUCLIDEAN`, `DOT_PRODUCT`)
-  - `GET /api/embeddings/info`, `GET /api/embeddings/stats`, `GET /api/embeddings/exists/{id}`, `GET /api/embeddings` (paginated)
-  - `POST /api/embeddings/store`, `POST /api/embeddings/search`, `POST /api/embeddings/hybrid-search`, `POST /api/embeddings/check-duplicates`
-  - Admin: `PUT /api/embeddings/{id}`, `PUT /api/embeddings/batch`, `DELETE /api/embeddings/{id}`, `DELETE /api/embeddings/collection/{collectionId}`, `POST /api/embeddings/delete-batch`, `POST /api/embeddings/cache/clear`
-- **RAG & Retrieval (Module 3):** `POST /api/rag/ask` (hybrid search, MMR, reranking, semantic deduplication, citation integrity)
-- **Collections & Admin (Module 4):** `/api/collections`, `GET /api/monitoring/health` (public), `/api/monitoring/diagnostics`, `/api/monitoring/embeddings`, `/api/monitoring/retrieval`, `/api/monitoring/vector-integrity`, `/api/monitoring/vector-index-performance`, `/api/monitoring/vector-admin/*` (ADMIN)
-
-## Local Setup
-
-### Prerequisites
-- Java 21 & Maven 3.9+
-- Node.js 20+ & npm
-- PostgreSQL with `pgvector` (or Neon)
-- Ollama with `nomic-embed-text:latest` and `llama3.2:latest`
-- Docker (for Testcontainers integration tests)
-
-### Environment Configuration
-Copy `backend/.env.example` to `backend/.env` and configure required values (`DATABASE_URL_POOLED`, `DATABASE_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, `OLLAMA_BASE_URL`). Never commit `.env` files or secrets.
-
-### Backend Run & Test
-```bash
-cd backend
-mvn test
-mvn spring-boot:run
-```
-
-### Frontend Run & Build
 ```bash
 cd frontend
 npm install
+cp .env.example .env
 npm run dev
-npm run lint
-npm run build
 ```
 
-## Latest Verified Results
+Open http://localhost:5173.
 
-- **Backend tests:** 659 / 659 passed (including Docker `pgvector/pgvector:pg17`, Flyway V1–V3, and live Ollama `nomic-embed-text:latest` E2E test)
-- **JaCoCo coverage:** Class **81/81 (100.00%)**, Method **465/466 (99.79%)**, Line **3,014/3,172 (95.02%)**, Instruction **13,105/13,763 (95.22%)**, Branch **1,341/1,605 (83.55%)**
-- **Frontend:** `eslint .` (0 errors, 0 warnings) and `vite build` passed
+## Configuration
 
-## Contributing
+The app has no demo or sample data. Everything comes from the Spring Boot backend.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Use feature branches and pull requests, preserve existing contributor modules, and never commit secrets or build artifacts.
+Edit `.env`, then restart `npm run dev` (Vite reads it only at start-up).
+
+| Variable | Meaning |
+|---|---|
+| `VITE_API_BASE_URL` | Address of the backend. **Leave it empty in development**: Vite forwards `/api/*` to `http://localhost:8082` (see `vite.config.js`), so no CORS setup is needed. Set a full address such as `http://localhost:8082` to call the server directly; the backend must then allow this origin (CORS). |
+
+Never put passwords, API keys or signing secrets in `.env` files of the frontend. Everything
+in `VITE_` variables is visible in the browser.
+
+## Backend endpoints used
+
+| Feature | Request |
+|---|---|
+| Upload | `POST /api/documents/upload`, `multipart/form-data`, field `file` (PDF or TXT, max 10 MB) |
+| Ask a question | `POST /api/rag/ask` with `{ "question", "topK": 5, "similarityThreshold": 0 }` |
+| Connection status | `GET /api/monitoring/health` (checked at start-up and every 30 seconds) |
+
+Backend errors arrive as `{ "success": false, "message": "..." }`. The message is shown to the user.
+No other endpoints are used.
+
+### How responses are used
+
+- **Upload** returns `totalChunks`. The backend sends no document id, name or size, so the
+  frontend builds the document record from the uploaded `File`.
+- **Ask** returns `answer`, `retrievedDocuments` and `sources[]`. Each source has `snippet` and
+  `metadata`. PDF sources use `metadata.file_name` and `metadata.page_number`; TXT sources use
+  `metadata.source` and have no page. The mapping is in `src/api/chatApi.js`.
+
+## What needs a backend, and what does not
+
+| Needs the running backend | Works without it |
+|---|---|
+| Uploads and indexing | Navigation and layout |
+| Answers and citations | Search, filter and sort of the document list |
+| Connection status | Reading saved chat history |
+
+## Known limitations
+
+- **No document list endpoint.** The backend cannot list or delete documents. The Documents page and
+  Dashboard figures cover only files uploaded from this browser (kept in `localStorage`).
+  When `GET /api/documents` exists, change `getDocuments()` in `src/api/documentApi.js`.
+- **No streaming.** The backend returns the whole answer at once.
+- **Questions are independent.** The backend has no conversation memory. Chat history is a
+  record kept in this browser, not context sent to the model.
+- **Activity and counters** on the Dashboard ("Questions", "Upload errors", Activity list) are
+  recorded in this browser only.
+
+## Project structure
+
+```
+src/
+  api/          All backend communication. Nothing else knows about HTTP.
+  context/      Providers kept above the pages: health check, upload queue, chat.
+  hooks/        useDocuments, useUploads, useChat, useBackendHealth, useActivity
+  components/
+    common/     Button, Panel, Badge, Skeleton, EmptyState, ErrorMessage...
+    layout/     Sidebar, MainLayout, PageHeader
+    dashboard/  StatTile, QuickUpload, RecentDocuments, ProcessingStats, SystemPanel, ActivityFeed
+    documents/  Dropzone, UploadQueue, DocumentTable, DocumentDetails
+    chat/       ConversationList, ChatThread, MessageBubble, CitationList, ChatInput
+  pages/        One file per screen
+  utils/        constants, formatters, validators, stats, storage, ids
+  styles/       variables.css (design tokens), global.css
+```
+
+Pages use hooks, hooks use `api/`, and components only display data.
+Uploads and pending answers live in providers, so they keep running when you change page.
+
+## Scripts
+
+```bash
+npm run dev      # development server
+npm run build    # production build into dist/
+npm run lint     # check the code
+npm run preview  # serve the production build
+```
