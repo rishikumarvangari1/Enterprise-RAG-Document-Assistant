@@ -2,7 +2,7 @@
 
 **Contributor**: Suyash Tiwari (`Suyash-codess`)  
 **Branch**: `feature/module-3-rag-ai`  
-**Primary Maven Source**: `backend/Embedding-and-Vector-Database/`
+**Active Maven Root**: `backend/` (also mirrored in `backend/Embedding-and-Vector-Database/`)
 
 ## Implemented & Refined Module 3 Components
 
