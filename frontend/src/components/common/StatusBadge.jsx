@@ -1,22 +1,17 @@
-import "./common.css";
+import Badge from "./Badge";
 
-// PLACEHOLDER status names. We will update this map once we see
-// what status values the real backend returns.
-const STATUS_STYLES = {
-  PROCESSING: { label: "Processing", style: "warning" },
-  PROCESSED: { label: "Processed", style: "success" },
-  FAILED: { label: "Failed", style: "danger" },
+// Document status shown in tables. A document is only stored after the
+// backend finished processing it, so PROCESSED is the normal value.
+const STATUS = {
+  PROCESSING: { label: "Processing", tone: "warning" },
+  PROCESSED: { label: "Indexed", tone: "success" },
+  FAILED: { label: "Failed", tone: "danger" },
 };
 
 function StatusBadge({ status }) {
-  // If the backend sends a status we don't know, show it in grey
-  // instead of crashing.
-  const config = STATUS_STYLES[status] ?? {
-    label: status ?? "Unknown",
-    style: "neutral",
-  };
-
-  return <span className={`badge badge--${config.style}`}>{config.label}</span>;
+  // An unknown status shows in grey instead of breaking the page.
+  const config = STATUS[status] ?? { label: status ?? "Unknown", tone: "neutral" };
+  return <Badge tone={config.tone}>{config.label}</Badge>;
 }
 
 export default StatusBadge;

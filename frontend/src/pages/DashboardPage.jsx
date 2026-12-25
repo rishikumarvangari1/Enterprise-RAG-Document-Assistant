@@ -1,191 +1,117 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import Card from "../components/common/Card";
-import Button from "../components/common/Button";
-import Loader from "../components/common/Loader";
+import { useMemo } from "react";
+import { Files, FileX, HelpCircle, Layers, TriangleAlert, Upload } from "lucide-react";
+import PageHeader from "../components/layout/PageHeader";
+import Panel from "../components/common/Panel";
 import ErrorMessage from "../components/common/ErrorMessage";
-import StatusBadge from "../components/common/StatusBadge";
-import {
-  getHealth,
-  getEmbeddingInfo,
-  listCollections,
-  clearEmbeddingCache,
-  getStoredUser,
-  extractErrorMessage,
-} from "../services/api";
+import EmptyState from "../components/common/EmptyState";
+import Skeleton from "../components/common/Skeleton";
+import ButtonLink from "../components/common/ButtonLink";
+import { Link } from "react-router-dom";
+import StatTile from "../components/dashboard/StatTile";
+import QuickUpload from "../components/dashboard/QuickUpload";
+import RecentDocuments from "../components/dashboard/RecentDocuments";
+import ProcessingStats from "../components/dashboard/ProcessingStats";
+import ActivityFeed from "../components/dashboard/ActivityFeed";
+import useDocuments from "../hooks/useDocuments";
+import useActivity from "../hooks/useActivity";
+import useAuth from "../hooks/useAuth";
+import { computeDocumentStats, uploadsPerDay } from "../utils/stats";
+import { formatFileSize } from "../utils/formatters";
 import { ROUTES } from "../utils/constants";
+import "../components/dashboard/dashboard.css";
 
 function DashboardPage() {
-  const user = getStoredUser();
-  const isAdmin = user?.role === "ADMIN";
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [health, setHealth] = useState(null);
-  const [embeddingInfo, setEmbeddingInfo] = useState(null);
-  const [collections, setCollections] = useState([]);
-  const [clearing, setClearing] = useState(false);
-  const [notice, setNotice] = useState("");
+  const { documents, loading, error, reload } = useDocuments();
+  const activity = useActivity();
+  const { isDemo } = useAuth();
 
-  const loadData = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const [h, info, cols] = await Promise.all([
-        getHealth(),
-        getEmbeddingInfo(),
-        listCollections(),
-      ]);
-      setHealth(h);
-      setEmbeddingInfo(info);
-      setCollections(Array.isArray(cols) ? cols : []);
-    } catch (err) {
-      setError(extractErrorMessage(err, "Failed to load dashboard data."));
-    } finally {
-      setLoading(false);
-    }
-  };
+  const stats = useMemo(() => computeDocumentStats(documents), [documents]);
+  const perDay = useMemo(() => uploadsPerDay(documents), [documents]);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([getHealth(), getEmbeddingInfo(), listCollections()])
-      .then(([h, info, cols]) => {
-        if (!active) return;
-        setHealth(h);
-        setEmbeddingInfo(info);
-        setCollections(Array.isArray(cols) ? cols : []);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(extractErrorMessage(err, "Failed to load dashboard data."));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const handleClearCache = async () => {
-    setClearing(true);
-    setNotice("");
-    setError("");
-    try {
-      const res = await clearEmbeddingCache();
-      setNotice(`Cleared ${res.evictedEntries} cached embedding entries.`);
-      const info = await getEmbeddingInfo();
-      setEmbeddingInfo(info);
-    } catch (err) {
-      setError(extractErrorMessage(err, "Failed to clear embedding cache."));
-    } finally {
-      setClearing(false);
-    }
-  };
-
-  if (loading) {
-    return <Loader text="Loading workspace metrics..." />;
-  }
+  const questionsAsked = activity.filter((e) => e.type === "question").length;
+  const failedUploads = activity.filter((e) => e.type === "upload_failed").length;
+  const show = (value) => (loading || error ? "-" : value);
 
   return (
-    <div style={{ display: "grid", gap: "24px" }}>
-      {error && <ErrorMessage message={error} onRetry={loadData} />}
-      {notice && (
-        <div
-          style={{
-            padding: "12px 16px",
-            borderRadius: "8px",
-            background: "#ecfdf5",
-            color: "#065f46",
-            border: "1px solid #a7f3d0",
-          }}
-        >
-          {notice}
+    <>
+      <PageHeader
+        title="Dashboard"
+        subtitle="An overview of your indexed documents, processing and assistant activity."
+        actions={
+          <ButtonLink to={ROUTES.CHAT} variant="dark">
+            Ask the assistant
+          </ButtonLink>
+        }
+      />
+      <ErrorMessage message={error} onRetry={reload} />
+
+      <div className="dash">
+        <div className="dash__main">
+          <QuickUpload />
+
+          <div className="stat-row">
+            <StatTile icon={Files} label="Documents" value={show(stats.count)} hint="Indexed and searchable" />
+            <StatTile icon={Layers} label="Text chunks" value={show(stats.totalChunks)} hint={loading || error ? "From indexed files" : `${formatFileSize(stats.totalSize)} of source files`} />
+            <StatTile icon={HelpCircle} label="Questions" value={questionsAsked} hint="From this browser" />
+            <StatTile icon={TriangleAlert} label="Upload errors" value={failedUploads} hint="From this browser" />
+          </div>
+
+          <Panel
+            title="Recent documents"
+            flush
+            action={
+              <Link to={ROUTES.DOCUMENTS} className="link-action">
+                View all
+              </Link>
+            }
+          >
+            {loading ? (
+              <Skeleton rows={3} />
+            ) : documents.length === 0 ? (
+              <EmptyState
+                icon={FileX}
+                title="No documents yet"
+                description="Drop a file in the box above to index your first document."
+              />
+            ) : (
+              <RecentDocuments documents={documents.slice(0, 5)} />
+            )}
+          </Panel>
+
+          <Panel title="Processing statistics" subtitle="Calculated from the documents listed above">
+            {loading ? (
+              <Skeleton rows={3} />
+            ) : documents.length === 0 ? (
+              <EmptyState
+                icon={Upload}
+                title="Nothing to analyse yet"
+                description="Statistics appear after your first upload."
+              />
+            ) : (
+              <ProcessingStats stats={stats} perDay={perDay} />
+            )}
+          </Panel>
+
+          <p className="note">
+            {isDemo
+              ? "Local demo documents are extracted and saved in this browser."
+              : "Document figures include only files uploaded from this browser, because the backend does not provide a document list yet."}
+          </p>
         </div>
-      )}
 
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-          gap: "16px",
-        }}
-      >
-        <Card title="System Health">
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <StatusBadge status={health?.status === "UP" ? "PROCESSED" : "FAILED"} />
-            <strong>{health?.status || "UNKNOWN"}</strong>
-          </div>
-          {health?.timestamp && (
-            <p style={{ margin: "8px 0 0", fontSize: "0.85rem", opacity: 0.7 }}>
-              Checked: {new Date(health.timestamp).toLocaleString()}
-            </p>
-          )}
-        </Card>
-
-        <Card title="Embedding Model">
-          <div style={{ fontWeight: 600 }}>
-            {embeddingInfo?.defaultModel || "—"}
-          </div>
-          <p style={{ margin: "6px 0 0", fontSize: "0.85rem", opacity: 0.7 }}>
-            Provider: {embeddingInfo?.provider || "—"} • Dim:{" "}
-            {embeddingInfo?.expectedDimensions ?? "—"} • Version:{" "}
-            {embeddingInfo?.modelVersion || "—"}
-          </p>
-        </Card>
-
-        <Card title="Embedding Cache">
-          <div style={{ fontWeight: 600 }}>
-            {embeddingInfo?.cacheSize ?? 0} / {embeddingInfo?.cacheMaxSize ?? 0}
-          </div>
-          <p style={{ margin: "6px 0 0", fontSize: "0.85rem", opacity: 0.7 }}>
-            {embeddingInfo?.cacheEnabled ? "Enabled" : "Disabled"} • L2 Norm:{" "}
-            {embeddingInfo?.normalizationEnabled ? "On" : "Off"}
-          </p>
-          {isAdmin && (
-            <div style={{ marginTop: "10px" }}>
-              <Button
-                variant="secondary"
-                loading={clearing}
-                onClick={handleClearCache}
-              >
-                Clear cache
-              </Button>
-            </div>
-          )}
-        </Card>
-
-        <Card title="Collections">
-          <div style={{ fontSize: "1.5rem", fontWeight: 700 }}>
-            {collections.length}
-          </div>
-          <p style={{ margin: "6px 0 0", fontSize: "0.85rem", opacity: 0.7 }}>
-            Active vector namespaces
-          </p>
-        </Card>
+        <aside className="dash__side">
+          <Panel title="Activity" subtitle="Your recent actions in this browser">
+            {activity.length === 0 ? (
+              <p className="note">
+                No activity yet. Uploads and questions will be listed here.
+              </p>
+            ) : (
+              <ActivityFeed events={activity.slice(0, 6)} />
+            )}
+          </Panel>
+        </aside>
       </div>
-
-      <Card title="Quick Actions">
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
-          <Link to={ROUTES.UPLOAD}>
-            <Button>Upload Document</Button>
-          </Link>
-          <Link to={ROUTES.DOCUMENTS}>
-            <Button variant="secondary">Semantic &amp; Hybrid Search</Button>
-          </Link>
-          <Link to={ROUTES.CHAT}>
-            <Button variant="secondary">Ask AI Assistant</Button>
-          </Link>
-          <Link to={ROUTES.COLLECTIONS}>
-            <Button variant="secondary">Manage Collections</Button>
-          </Link>
-          {isAdmin && (
-            <Link to={ROUTES.ADMIN}>
-              <Button variant="secondary">System Diagnostics</Button>
-            </Link>
-          )}
-        </div>
-      </Card>
-    </div>
+    </>
   );
 }
 
