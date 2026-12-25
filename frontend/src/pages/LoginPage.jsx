@@ -1,142 +1,175 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { BrainCircuit } from "lucide-react";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import Button from "../components/common/Button";
 import ErrorMessage from "../components/common/ErrorMessage";
-import {
-  loginUser,
-  registerUser,
-  saveAuthSession,
-  extractErrorMessage,
-} from "../services/api";
+import useAuth from "../hooks/useAuth";
 import { ROUTES } from "../utils/constants";
+import "./auth.css";
 
 function LoginPage() {
+  const { user, signIn, register, signInDemo, registerDemo } = useAuth();
+  const location = useLocation();
   const navigate = useNavigate();
   const [mode, setMode] = useState("login");
+  const [demoMode, setDemoMode] = useState(import.meta.env.DEV);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  if (user) return <Navigate to={ROUTES.DASHBOARD} replace />;
+
+  const isRegister = mode === "register";
+
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     setError("");
-    setLoading(true);
+
+    if (isRegister && password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    if (isRegister && new TextEncoder().encode(password).length > 72) {
+      setError("Password must be no more than 72 UTF-8 bytes.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
-      const response =
-        mode === "login"
-          ? await loginUser(email, password)
-          : await registerUser(email, password);
-      saveAuthSession(response);
-      navigate(ROUTES.DASHBOARD, { replace: true });
-    } catch (err) {
-      setError(extractErrorMessage(err, "Authentication failed."));
+      if (demoMode) {
+        if (isRegister) {
+          await registerDemo(email.trim(), password);
+        } else {
+          await signInDemo(email.trim(), password);
+        }
+      } else if (isRegister) {
+        await register(email.trim(), password);
+      } else {
+        await signIn(email.trim(), password);
+      }
+
+      const returnTo = location.state?.from?.pathname;
+      navigate(returnTo && returnTo !== ROUTES.LOGIN ? returnTo : ROUTES.DASHBOARD, {
+        replace: true,
+      });
+    } catch (requestError) {
+      setError(requestError.message || "Unable to sign in. Please try again.");
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
   return (
-    <div
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: "24px",
-        background: "var(--color-bg, #f4f6fb)",
-      }}
-    >
-      <div
-        style={{
-          width: "100%",
-          maxWidth: "420px",
-          background: "#ffffff",
-          borderRadius: "12px",
-          padding: "32px",
-          boxShadow: "0 8px 30px rgba(15, 23, 42, 0.08)",
-          display: "grid",
-          gap: "20px",
-        }}
-      >
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <BrainCircuit size={28} />
-          <div>
-            <h1 style={{ fontSize: "1.25rem", margin: 0 }}>
-              Enterprise RAG Assistant
-            </h1>
-            <p style={{ margin: 0, fontSize: "0.875rem", opacity: 0.7 }}>
-              {mode === "login"
-                ? "Sign in to access your vector workspace"
-                : "Create a new account (min 12-char password)"}
-            </p>
-          </div>
-        </div>
+    <main className="auth-page">
+      <section className="auth-card" aria-labelledby="auth-title">
+        <div className="auth-card__brand">RAG Assistant</div>
+        <h1 id="auth-title">{isRegister ? "Create your account" : "Welcome back"}</h1>
+        <p className="auth-card__intro">
+          {demoMode
+            ? "Sign in or create a local account to get started."
+            : isRegister
+            ? "Create an account to upload documents and ask questions."
+            : "Sign in to access your documents and assistant."}
+        </p>
 
-        {error && <ErrorMessage message={error} />}
+        <ErrorMessage message={error} />
 
-        <form onSubmit={handleSubmit} style={{ display: "grid", gap: "14px" }}>
-          <label style={{ display: "grid", gap: "6px", fontSize: "0.9rem" }}>
-            Email
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@company.com"
-              style={{
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-              }}
-            />
-          </label>
+        <form className="auth-form" onSubmit={handleSubmit}>
+          <label htmlFor="auth-email">Email</label>
+          <input
+            id="auth-email"
+            type="email"
+            autoComplete="email"
+            maxLength={320}
+            required
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+          />
 
-          <label style={{ display: "grid", gap: "6px", fontSize: "0.9rem" }}>
-            Password
-            <input
-              type="password"
-              required
-              minLength={mode === "register" ? 12 : 1}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === "register" ? "At least 12 characters" : "••••••••••••"}
-              style={{
-                padding: "10px 12px",
-                borderRadius: "8px",
-                border: "1px solid #cbd5e1",
-              }}
-            />
-          </label>
+          <label htmlFor="auth-password">Password</label>
+          <input
+            id="auth-password"
+            type="password"
+            autoComplete={isRegister ? "new-password" : "current-password"}
+            minLength={demoMode || isRegister ? 12 : undefined}
+            maxLength={72}
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          {(demoMode || isRegister) && (
+            <p className="auth-form__hint">Use at least 12 characters.</p>
+          )}
 
-          <Button type="submit" loading={loading}>
-            {mode === "login" ? "Sign in" : "Create account"}
+          {isRegister && (
+            <>
+              <label htmlFor="auth-confirm-password">Confirm password</label>
+              <input
+                id="auth-confirm-password"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                maxLength={72}
+                required
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+              />
+            </>
+          )}
+
+          <Button type="submit" loading={submitting} className="auth-form__submit">
+            {isRegister ? "Create account" : "Sign in"}
           </Button>
         </form>
 
-        <div style={{ textAlign: "center", fontSize: "0.875rem" }}>
+        <p className="auth-card__switch">
+          {isRegister ? "Already have an account?" : "New to RAG Assistant?"}{" "}
           <button
             type="button"
             onClick={() => {
-              setMode(mode === "login" ? "register" : "login");
               setError("");
-            }}
-            style={{
-              background: "none",
-              border: "none",
-              color: "#2563eb",
-              cursor: "pointer",
-              textDecoration: "underline",
+              setMode(isRegister ? "login" : "register");
             }}
           >
-            {mode === "login"
-              ? "Need an account? Register"
-              : "Already have an account? Sign in"}
+            {isRegister ? "Sign in" : "Create account"}
           </button>
-        </div>
-      </div>
-    </div>
+        </p>
+
+        {import.meta.env.DEV && !demoMode && (
+          <p className="auth-card__switch">
+            Backend unavailable?{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setDemoMode(true);
+              }}
+            >
+              Try local demo
+            </button>
+          </p>
+        )}
+
+        {import.meta.env.DEV && demoMode && (
+          <p className="auth-card__switch">
+            Have a backend account?{" "}
+            <button
+              type="button"
+              onClick={() => {
+                setError("");
+                setMode("login");
+                setConfirmPassword("");
+                setDemoMode(false);
+              }}
+            >
+              Use backend sign in
+            </button>
+          </p>
+        )}
+      </section>
+    </main>
   );
 }
 

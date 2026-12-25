@@ -1,16 +1,23 @@
-import { Link } from "react-router-dom";
-import { ROUTES } from "../utils/constants.js";
+import { Compass } from "lucide-react";
+import PageHeader from "../components/layout/PageHeader";
+import Panel from "../components/common/Panel";
+import EmptyState from "../components/common/EmptyState";
+import ButtonLink from "../components/common/ButtonLink";
+import { ROUTES } from "../utils/constants";
+
 function NotFoundPage() {
   return (
-    <div>
-      <h2 className="page-title">404: Page not found</h2>
-      <p className="page-subtitle">
-        The page you are looking for does not exist.
-      </p>
-      <Link to={ROUTES.DASHBOARD} style={{ color: "var(--color-primary)" }}>
-        Go back to Dashboard
-      </Link>
-    </div>
+    <>
+      <PageHeader title="Page not found" />
+      <Panel>
+        <EmptyState
+          icon={Compass}
+          title="This page does not exist"
+          description="The address may be mistyped, or the page has moved."
+          action={<ButtonLink to={ROUTES.DASHBOARD}>Back to the dashboard</ButtonLink>}
+        />
+      </Panel>
+    </>
   );
 }
 

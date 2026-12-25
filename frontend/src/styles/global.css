@@ -1,4 +1,3 @@
-/* Reset: remove default browser spacing */
 *,
 *::before,
 *::after {
@@ -7,11 +6,16 @@
   padding: 0;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
 body {
-  font-family: var(--font-family);
-  background: var(--color-bg);
-  color: var(--color-text);
-  line-height: 1.5;
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--c-ink);
+  background: var(--c-canvas);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -20,22 +24,56 @@ a {
   text-decoration: none;
 }
 
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
 button {
-  font-family: inherit;
   cursor: pointer;
 }
 
-h1, h2, h3 {
+h1,
+h2,
+h3 {
   line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
-/* Shared page styling used by every page */
-.page-title {
-  font-size: 1.5rem;
-  margin-bottom: var(--space-2);
+ol,
+ul {
+  list-style: none;
 }
 
-.page-subtitle {
-  color: var(--color-text-muted);
-  margin-bottom: var(--space-6);
+:focus-visible {
+  outline: 2px solid var(--c-forest-soft);
+  outline-offset: 2px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
