@@ -19,7 +19,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Open http://localhost:5173.
+Open http://localhost:5173/
 
 ## Configuration
 
