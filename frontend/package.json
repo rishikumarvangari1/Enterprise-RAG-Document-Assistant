@@ -16,6 +16,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8"
+    "pdfjs-dist": "^5.4.394"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",
