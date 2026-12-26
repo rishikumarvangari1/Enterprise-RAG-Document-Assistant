@@ -43,14 +43,24 @@ function ChatProvider({ children }) {
       )
     );
 
+  const formatConversationContext = (messages = []) => {
+    if (!Array.isArray(messages) || messages.length === 0) return "";
+    return messages
+      .slice(-4)
+      .filter((msg) => typeof msg?.text === "string" && msg.text.trim())
+      .map((msg) => `${msg.role === "user" ? "User" : "Assistant"}: ${msg.text.trim()}`)
+      .join("\n")
+      .slice(0, 2000);
+  };
+
   // Sends the question to the backend and stores the answer.
-  const requestAnswer = async (conversationId, question) => {
+  const requestAnswer = async (conversationId, question, conversationContext = "") => {
     setPending({ conversationId });
     setError(null);
     try {
       const result = isDemo
         ? await searchLocalDocuments(question)
-        : await askQuestion(question);
+        : await askQuestion(question, conversationContext);
       addMessage(conversationId, {
         id: uid(),
         role: "assistant",
@@ -60,7 +70,7 @@ function ChatProvider({ children }) {
         retrievedDocuments: result.retrievedDocuments,
       });
     } catch (err) {
-      setError({ conversationId, message: err.message, question });
+      setError({ conversationId, message: err.message, question, conversationContext });
     } finally {
       setPending(null);
     }
@@ -73,6 +83,7 @@ function ChatProvider({ children }) {
     const now = Date.now();
     const userMessage = { id: uid(), role: "user", text, createdAt: now };
     const existing = conversations.find((c) => c.id === activeId);
+    const conversationContext = existing ? formatConversationContext(existing.messages) : "";
     const conversationId = existing ? existing.id : uid();
 
     if (existing) {
@@ -90,12 +101,14 @@ function ChatProvider({ children }) {
     }
 
     logActivity("question", { text: truncate(text, 80) });
-    requestAnswer(conversationId, text);
+    requestAnswer(conversationId, text, conversationContext);
   };
 
   // Asks the last failed question again (it is already in the conversation).
   const retry = () => {
-    if (error && !pending) requestAnswer(error.conversationId, error.question);
+    if (error && !pending) {
+      requestAnswer(error.conversationId, error.question, error.conversationContext ?? "");
+    }
   };
 
   const newChat = () => setActiveId(null);
